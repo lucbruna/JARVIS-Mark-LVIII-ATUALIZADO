@@ -145,6 +145,7 @@ jobs:
           git clone --filter=blob:none https://github.com/kivy/python-for-android.git "$P4A_DIR"
           git -C "$P4A_DIR" checkout bb42398b3eb7cf4d8c156b0612d98dd46e76e43b
           python - "$P4A_DIR/pythonforandroid/recipes/libthorvg/__init__.py" "$GITHUB_WORKSPACE/android/buildozer.spec" "$P4A_DIR" <<'PY'
+          import os
           import sys
           from pathlib import Path
 
@@ -165,14 +166,20 @@ jobs:
               raise SystemExit("ThorVG internal-loader option was not applied")
 
           config = spec.read_text(encoding="utf-8")
-          setting = f"p4a.source_dir = {p4a_dir}"
-          if "p4a.source_dir =" in config:
-              config = "\n".join(
-                  setting if line.startswith("p4a.source_dir =") else line
-                  for line in config.splitlines()
-              ) + "\n"
-          else:
-              config = config.replace("[app]\n", f"[app]\n{setting}\n", 1)
+          settings = {
+              "p4a.source_dir": str(p4a_dir),
+              "android.sdk_path": os.environ["ANDROID_HOME"],
+          }
+          lines = config.splitlines()
+          for key, value in settings.items():
+              setting = f"{key} = {value}"
+              prefix = f"{key} ="
+              if any(line.startswith(prefix) for line in lines):
+                  lines = [setting if line.startswith(prefix) else line for line in lines]
+              else:
+                  app_start = lines.index("[app]")
+                  lines.insert(app_start + 1, setting)
+          config = "\n".join(lines) + "\n"
           spec.write_text(config, encoding="utf-8")
           print("Pinned python-for-android source prepared with ThorVG's bundled PNG loader")
           PY

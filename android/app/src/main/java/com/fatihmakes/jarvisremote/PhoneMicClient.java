@@ -22,6 +22,9 @@ import javax.net.ssl.X509TrustManager;
  * The phone talks only to the JARVIS dashboard on the local network, whose
  * HTTPS certificate is self-signed and explicitly accepted by the user in
  * MainActivity before any microphone audio is sent.
+ *
+ * Server frames (status broadcasts, ping, close) are drained on a
+ * daemon thread so they never fill the socket buffer and stall audio uploads.
  */
 final class PhoneMicClient {
     private static final String TAG = "JarvisPhoneMic";
@@ -29,6 +32,7 @@ final class PhoneMicClient {
 
     private Socket socket;
     private OutputStream out;
+    private Thread reader;
     private volatile boolean open;
 
     /** Connect to ws(s)://host:port/ws/phone-audio?token=... */
@@ -62,7 +66,7 @@ final class PhoneMicClient {
         out.write(req.getBytes("UTF-8"));
         out.flush();
 
-        // Read the handshake response headers (server responds 101 before any audio).
+        // Read handshake response headers (server responds 101 before any audio).
         InputStream in = socket.getInputStream();
         StringBuilder headers = new StringBuilder();
         int cur;
@@ -76,7 +80,13 @@ final class PhoneMicClient {
         if (!head.startsWith("HTTP/1.1 101")) {
             throw new IOException("WebSocket upgrade failed: " + head.split("\r\n", 2)[0]);
         }
+        socket.setSoTimeout(0);
         open = true;
+        reader = new Thread(new Runnable() {
+            public void run() { drain(); }
+        }, "jarvis-ws-reader");
+        reader.setDaemon(true);
+        reader.start();
         Log.i(TAG, "Phone microphone connected to " + host + ":" + port);
     }
 
@@ -87,16 +97,7 @@ final class PhoneMicClient {
         int headerLen = len < 126 ? 2 : (len < 65536 ? 4 : 10);
         byte[] frame = new byte[headerLen + 4 + len];
         frame[0] = (byte) 0x82; // FIN + binary opcode
-        if (len < 126) {
-            frame[1] = (byte) (0x80 | len);
-        } else if (len < 65536) {
-            frame[1] = (byte) (0x80 | 126);
-            frame[2] = (byte) (len >>> 8);
-            frame[3] = (byte) len;
-        } else {
-            frame[1] = (byte) (0x80 | 127);
-            for (int i = 0; i < 8; i++) frame[2 + i] = (byte) (len >>> (56 - 8 * i));
-        }
+        writeLength(frame, len);
         byte[] mask = new byte[4];
         RNG.nextBytes(mask);
         System.arraycopy(mask, 0, frame, headerLen, 4);
@@ -117,10 +118,82 @@ final class PhoneMicClient {
         }
         socket = null;
         out = null;
+        reader = null;
     }
 
     boolean isOpen() {
         return open;
+    }
+
+    private static void writeLength(byte[] frame, int len) {
+        if (len < 126) {
+            frame[1] = (byte) (0x80 | len);
+        } else if (len < 65536) {
+            frame[1] = (byte) (0x80 | 126);
+            frame[2] = (byte) (len >>> 8);
+            frame[3] = (byte) len;
+        } else {
+            frame[1] = (byte) (0x80 | 127);
+            for (int i = 0; i < 8; i++) frame[2 + i] = (byte) (len >>> (56 - 8 * i));
+        }
+    }
+
+    /** Consume server broadcasts, pings and close frames until the socket ends. */
+    private void drain() {
+        Socket s = socket;
+        if (s == null) return;
+        try {
+            InputStream in = s.getInputStream();
+            byte[] hdr = new byte[2];
+            while (open) {
+                if (!readFully(in, hdr, 2)) break;
+                int opcode = hdr[0] & 0x0F;
+                long len = hdr[1] & 0x7F;
+                if (len == 126) {
+                    byte[] b = new byte[2];
+                    if (!readFully(in, b, 2)) break;
+                    len = ((b[0] & 0xFFL) << 8) | (b[1] & 0xFFL);
+                } else if (len == 127) {
+                    byte[] b = new byte[8];
+                    if (!readFully(in, b, 8)) break;
+                    len = 0;
+                    for (int i = 0; i < 8; i++) len = (len << 8) | (b[i] & 0xFFL);
+                }
+                if ((hdr[1] & 0x80) != 0) skipFully(in, 4);
+                skipFully(in, len);
+                if (opcode == 0x8) break;            // server close frame
+                if (opcode == 0x9) sendPong();       // ping: reply masked pong
+            }
+        } catch (Exception ignored) {
+        } finally {
+            close();
+        }
+    }
+
+    private synchronized void sendPong() throws IOException {
+        if (open && out != null) {
+            out.write(new byte[]{(byte) 0x8A, (byte) 0x80, 0, 0, 0, 0});
+            out.flush();
+        }
+    }
+
+    private static boolean readFully(InputStream in, byte[] buf, int n) throws IOException {
+        int got = 0;
+        while (got < n) {
+            int r = in.read(buf, got, n - got);
+            if (r == -1) return false;
+            got += r;
+        }
+        return true;
+    }
+
+    private static void skipFully(InputStream in, long n) throws IOException {
+        byte[] scratch = new byte[4096];
+        while (n > 0) {
+            int r = in.read(scratch, 0, (int) Math.min(scratch.length, n));
+            if (r == -1) throw new IOException("Unexpected end of WebSocket frame");
+            n -= r;
+        }
     }
 
     private static SSLSocketFactory trustAllSocketFactory() throws IOException {

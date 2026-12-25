@@ -33,6 +33,8 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+
 import java.io.IOException;
 import java.util.Arrays;
 
@@ -51,7 +53,10 @@ public class MainActivity extends Activity {
     private static final String TAG = "JarvisRemote";
     private static final String PREFS = "jarvis_remote";
     private static final String KEY_URL = "server_url";
+    private static final String KEY_TOKEN = "session_token";
+    private static final String KEY_KEY = "session_key";
     private static final int REQ_RECORD_AUDIO = 42;
+    private static final int REQ_FILE_CHOOSER = 43;
 
     private WebView web;
     private Button micBtn;
@@ -60,8 +65,20 @@ public class MainActivity extends Activity {
     private Thread micThread;
     private volatile boolean micOn;
     private SharedPreferences prefs;
+    private ValueCallback<Uri[]> filePathCallback;
 
     @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        Uri data = intent.getData();
+        if (data != null && ("http".equalsIgnoreCase(data.getScheme())
+                || "https".equalsIgnoreCase(data.getScheme()))) {
+            loadDashboardUrl(data.toString());
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -87,13 +104,18 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
-                return handleUrl(String.valueOf(req.getUrl()));
+                return handleUrl(String.valueOf(req.getUrl()), true);
             }
 
             @Override
             @SuppressWarnings("deprecation")
             public boolean shouldOverrideUrlLoading(WebView v, String url) {
-                return handleUrl(url);
+                return handleUrl(url, true);
+            }
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                restoreSession(v, url);
             }
 
             @Override
@@ -133,6 +155,24 @@ public class MainActivity extends Activity {
                         request.grant(request.getResources());
                     }
                 });
+            }
+
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> callback,
+                                             FileChooserParams params) {
+                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+                filePathCallback = callback;
+                Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                picker.addCategory(Intent.CATEGORY_OPENABLE);
+                picker.setType("*/*");
+                try {
+                    startActivityForResult(Intent.createChooser(picker, "Send file to JARVIS"),
+                            REQ_FILE_CHOOSER);
+                    return true;
+                } catch (Exception e) {
+                    filePathCallback = null;
+                    return false;
+                }
             }
         });
         root.addView(web);
@@ -191,24 +231,77 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private boolean handleUrl(String url) {
+    /**
+     * Decide whether a page-initiated navigation should be handled by this app.
+     * Same-origin navigation MUST stay in the WebView: intercepting it with
+     * loadUrl() would reload the page and wipe sessionStorage (the auth token),
+     * and storing a relative URL would corrupt server_url with "null://null".
+     * Only cross-origin/QR deep links are loaded explicitly here.
+     */
+    private boolean handleUrl(String url, boolean fromPage) {
         if (url == null) return false;
-        if (url.startsWith("http://") || url.startsWith("https://")) {
-            loadDashboardUrl(url);
-            return true;
-        }
-        return false;
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return false;
+        String saved = prefs.getString(KEY_URL, "");
+        if (fromPage && !saved.isEmpty() && sameOrigin(url, saved)) return false;
+        loadDashboardUrl(url);
+        return true;
+    }
+
+    private static boolean sameOrigin(String url, String origin) {
+        Uri a = Uri.parse(url);
+        Uri b = Uri.parse(origin);
+        if (a.getScheme() == null || b.getScheme() == null
+                || a.getHost() == null || b.getHost() == null) return false;
+        if (!a.getScheme().equalsIgnoreCase(b.getScheme())) return false;
+        if (!a.getHost().equalsIgnoreCase(b.getHost())) return false;
+        int pa = a.getPort() > 0 ? a.getPort()
+                : ("https".equalsIgnoreCase(a.getScheme()) ? 443 : 80);
+        int pb = b.getPort() > 0 ? b.getPort()
+                : ("https".equalsIgnoreCase(b.getScheme()) ? 443 : 80);
+        return pa == pb;
     }
 
     private void loadDashboardUrl(String url) {
-        try {
-            Uri u = Uri.parse(url);
-            String origin = u.getScheme() + "://" + u.getHost()
+        Uri u = Uri.parse(url);
+        if (("http".equalsIgnoreCase(u.getScheme()) || "https".equalsIgnoreCase(u.getScheme()))
+                && u.getHost() != null && !u.getHost().isEmpty()) {
+            String origin = u.getScheme().toLowerCase() + "://" + u.getHost()
                     + (u.getPort() > 0 ? ":" + u.getPort() : "");
             prefs.edit().putString(KEY_URL, origin).apply();
-        } catch (Exception ignored) {
         }
         web.loadUrl(url);
+    }
+
+    /**
+     * Persist the dashboard session token/key written by /auto-login or /login
+     * so the native MIC button can use it after a WebView restart.
+     *
+     * We intentionally do NOT force-redirect from /login: login.html already
+     * recovers sessions via localStorage device_token to /api/device-login,
+     * which remains valid after a desktop restart (session tokens do not).
+     */
+    private void restoreSession(final WebView v, String url) {
+        v.evaluateJavascript(
+                "JSON.stringify([sessionStorage.getItem('jarvis_token'),"
+                        + "sessionStorage.getItem('jarvis_key')])",
+                new ValueCallback<String>() {
+                    public void onReceiveValue(String value) {
+                        try {
+                            JSONArray arr = new JSONArray(unquote(value));
+                            String t = arr.isNull(0) ? "" : arr.getString(0);
+                            String k = arr.isNull(1) ? "" : arr.getString(1);
+                            if (!t.isEmpty()) {
+                                prefs.edit().putString(KEY_TOKEN, t)
+                                        .putString(KEY_KEY, k).apply();
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                });
+    }
+
+    private static String jsQuote(String s) {
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
     private void chooseServer() {
@@ -244,12 +337,16 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO);
             return;
         }
-        // Read the bearer token the dashboard stored in sessionStorage on login.
+        // Read the bearer token the dashboard stored in sessionStorage on login;
+        // fall back to the remembered session if WebView was recreated.
         web.evaluateJavascript("sessionStorage.getItem('jarvis_token')",
                 new ValueCallback<String>() {
                     public void onReceiveValue(String value) {
                         String token = unquote(value);
-                        if (token == null || token.isEmpty()) {
+                        if (token.isEmpty()) {
+                            token = prefs.getString(KEY_TOKEN, "");
+                        }
+                        if (token.isEmpty()) {
                             toast("Pair with JARVIS first (QR code or 8-character key)");
                             return;
                         }
@@ -333,6 +430,18 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_FILE_CHOOSER || filePathCallback == null) return;
+        Uri[] results = null;
+        if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+            results = new Uri[]{data.getData()};
+        }
+        filePathCallback.onReceiveValue(results);
+        filePathCallback = null;
+    }
+
+    @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         if (code == REQ_RECORD_AUDIO && results.length > 0
                 && results[0] == PackageManager.PERMISSION_GRANTED) {
@@ -352,6 +461,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         stopMic();
+        if (filePathCallback != null) {
+            filePathCallback.onReceiveValue(null);
+            filePathCallback = null;
+        }
         if (web != null) web.destroy();
         super.onDestroy();
     }

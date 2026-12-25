@@ -80,7 +80,9 @@ from gui.overlays import (
     PluginManagerOverlay,
     PluginSettingsOverlay,
     RemoteKeyOverlay,
+    ResidentialVisionOverlay,
     SetupOverlay,
+    rv_safe,
 )
 from gui.providers_panel import (
     ProvidersOverlay,
@@ -161,6 +163,8 @@ class MainWindow(QMainWindow):
         self.on_wake_toggle    = None   # callable: (enable: bool) -> str, set by JarvisLive
         self.on_wake_manual    = None   # callable: () -> None — manual sleep/wake
         self.on_push_to_talk   = None   # callable: (enable: bool) -> str scope
+        self.on_security_event = None   # callable: (message: str) -> None — camera alerts
+        self._residential_overlay = None
         self.ptt_hold          = None   # callable: (held: bool) -> None — windowed chord
         self.wake_get_state    = None   # callable: () -> dict {enabled, awake, ready}
         self._muted            = False
@@ -468,6 +472,11 @@ class MainWindow(QMainWindow):
         self._ultra_hud = None
         sc_ultra = QShortcut(QKeySequence("Ctrl+Shift+J"), self)
         sc_ultra.activated.connect(self._toggle_ultra_hud)
+
+        # Residential IP/Wi-Fi camera security panel (core/residential_vision.py):
+        # opt-in, LAN-only; no camera is touched until opened from the panel.
+        sc_security = QShortcut(QKeySequence("Ctrl+Shift+C"), self)
+        sc_security.activated.connect(self._open_residential_vision)
 
         # Real-time Earth view (core/globe.py), shown by the earth_globe tool
         # through JarvisUI's thread-safe emitters.
@@ -1715,6 +1724,7 @@ class MainWindow(QMainWindow):
         # "&&": a single & in a button label is Qt's shortcut marker, and it
         # was being drawn as an underscore — "ENGINE _PROVIDERS".
         _btn("🔌  ENGINE && PROVIDERS", self._open_providers)
+        _btn("📷  HOME SECURITY", self._open_residential_vision)
 
         w.adjustSize()
         return w
@@ -1758,6 +1768,9 @@ class MainWindow(QMainWindow):
         self._hud_btn = _row(QPushButton())
         self._hud_btn.clicked.connect(self._toggle_hud_style)
         self._refresh_hud_btn()
+
+        sec_btn = _row(QPushButton("📷  MONITORAR CÂMERAS  [Ctrl+Shift+C]"))
+        sec_btn.clicked.connect(self._open_residential_vision)
 
         w.adjustSize()
         return w
@@ -3146,7 +3159,8 @@ class MainWindow(QMainWindow):
     # ── Pop-ups: one at a time, always inside the window ─────────────────────
     _POPUP_TYPES = ("SetupOverlay", "CustomizeOverlay", "PluginManagerOverlay",
                     "AudioDeviceOverlay", "MemoryOverlay", "PluginSettingsOverlay",
-                    "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay")
+                    "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay",
+                    "ResidentialVisionOverlay")
 
     def _popups(self) -> list:
         cw = self.centralWidget()
@@ -3255,6 +3269,28 @@ class MainWindow(QMainWindow):
         ov = MemoryOverlay(parent=self.centralWidget())
         self._centre_overlay(ov)
         self._memory_overlay = ov
+
+    # ── Residential vision / security cameras ────────────────────────────────
+
+    def _open_residential_vision(self):
+        """Open the LAN-only camera panel; imported lazily on first click."""
+        try:
+            ov = ResidentialVisionOverlay(parent=self.centralWidget())
+        except Exception as e:
+            self._log.append_log(f"ERR: Home security panel unavailable — {rv_safe(str(e))}")
+            return
+        ov.event_announced.connect(self._on_security_event)
+        self._centre_overlay(ov)
+        self._residential_overlay = ov
+
+    def _on_security_event(self, message: str):
+        self._log.append_log(f"SEC: {rv_safe(message)}")
+        cb = getattr(self, "on_security_event", None)
+        if cb:
+            try:
+                cb(rv_safe(message))
+            except Exception:
+                pass
 
     # ── Irreversible-action confirmation ─────────────────────────────────────
 

@@ -243,6 +243,7 @@ you.
 | 🖥️ System Control | Launch apps, adjust volume/brightness, WiFi, shortcuts, power — all by voice |
 | 🧩 Autonomous Tasks | High-level planning for complex multi-step goals via agent mode |
 | 👁️ Visual Awareness | Screen capture and webcam vision piped into your main Gemini session, labelled by source |
+| 📷 IP/Wi-Fi Home Security | Opt-in, LAN-only camera panel (**📷 MONITORAR CÂMERAS**, `Ctrl+Shift+C`) for IP/RTSP/ONVIF cameras: registration, test, live preview, snapshots, CPU motion/person events and voice alerts, with encrypted credentials — see [docs/RESIDENTIAL_VISION.md](docs/RESIDENTIAL_VISION.md) |
 | 🧠 Persistent Memory | Deeply remembers projects, preferences, and personal context across sessions |
 | ⌨️ Hybrid Input | Seamlessly switch between keyboard typing and voice commands |
 | 🌅 Opening Briefing | Greets you, reads the time, recaps last time, and fetches the news — a routine now: pick its topic, add to it, or give it a time |
@@ -1125,7 +1126,8 @@ Everything stays on your machine. There is no MARK server, no telemetry and no a
 | Background tasks, their checkpoints and saved pages | `memory/tasks/` | Delete a task's files to remove it; finished tasks beyond the latest 100 are pruned. |
 | Task reports | `reports/` | Plain Markdown. |
 | Your routines and quiet hours | `memory/routines.json` | Delete it and the built-in routines are recreated from your settings. |
-| Your unlock PIN | `config/api_keys.json` (`lock_pin`) | Only a salted PBKDF2 hash — the PIN itself is never written anywhere. |
+| Your unlock PIN | `config/api_keys.json` (`lock_pin`) | Only a salted PBKDF2 hash - the PIN itself is never written anywhere. |
+| Your home camera credentials and events | `config/residential_cameras.json`, `config/residential_events.json`, `config/.residential_key`, `JarvisSecurity/` | Passwords and sensitive URL tokens encrypted at rest (Fernet / Windows DPAPI), stripped from logs, UI and model responses; LAN-only and opt-in. |
 | How the HUD looks | `config/api_keys.json` (`ui_look`) | Colour, centre, panels, motion — nothing personal. |
 
 All of them are listed in `.gitignore`, so a fork or a pull request cannot leak them by accident. **If you have already committed `config/api_keys.json` anywhere public, revoke that key** at [aistudio.google.com](https://aistudio.google.com/app/apikey) and generate a new one — removing the file in a later commit does not remove it from the history.

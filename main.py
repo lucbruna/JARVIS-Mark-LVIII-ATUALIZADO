@@ -701,6 +701,8 @@ class JarvisLive:
         self.ui.get_plugins = self._plugin_registry.list_for_ui
         self.ui.get_plugin_settings = self._plugin_registry.settings_schemas  # ⚙ settings tab
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
+        # Residential security events reach both the HUD and the spoken channel.
+        self.ui.on_security_event = self._on_security_event
 
         # Tool access for plugins that ORCHESTRATE other tools rather than doing
         # a job themselves — screen_agent is the first, and the reason this
@@ -1143,6 +1145,26 @@ class JarvisLive:
                 await asyncio.sleep(6)   # gap between consecutive alerts
         except Exception as e:
             print(f"[Monitor] ⚠️ Background check error: {e}")
+
+    def _on_security_event(self, message: str) -> None:
+        """Announce a residential-camera event through voice + HUD."""
+        try:
+            from core.residential_vision import redact
+            message = redact(str(message or ""))
+            from memory.config_manager import get_plugin_config
+            cfg = get_plugin_config("residential_vision") or {}
+            if str(cfg.get("announce_events", True)).strip().lower() in ("0", "false", "no", "off"):
+                return
+        except Exception:
+            pass
+        try:
+            self.ui.write_log(f"SEC: {message}")
+        except Exception:
+            pass
+        self.plugin_say(
+            f"Alerta de segurança residencial. {message} "
+            "Informe o usuário de forma breve em português e não execute nenhuma ação."
+        )
 
     def plugin_say(self, instruction: str) -> None:
         """
@@ -1659,11 +1681,22 @@ class JarvisLive:
 
         return out
 
+    @staticmethod
+    def _tool_log_safe(value) -> str:
+        """Remove senhas, tokens e URLs com credenciais antes de logar."""
+        try:
+            from core.residential_vision import redact, sanitize
+            if isinstance(value, (dict, list, tuple)):
+                return str(sanitize(value))
+            return redact(str(value))
+        except Exception:
+            return "[redacted]"
+
     async def _execute_tool(self, fc) -> types.FunctionResponse:
         name = fc.name
         args = dict(fc.args or {})
 
-        print(f"[JARVIS] 🔧 {name}  {args}")
+        print(f"[JARVIS] 🔧 {name}  {self._tool_log_safe(args)}")
         _t_tool = time.monotonic()
         self.ui.set_state("THINKING")
 
@@ -1674,7 +1707,7 @@ class JarvisLive:
             value    = args.get("value", "")
             if key and value:
                 update_memory({category: {key: {"value": value}}})
-                print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
+                print(f"[Memory] 💾 save_memory: {category}/{key} = {self._tool_log_safe(value)}")
             if not self.ui.muted:
                 self.ui.set_state("LISTENING")
             return types.FunctionResponse(
@@ -1857,7 +1890,7 @@ class JarvisLive:
         # either this number or the model's own time before and after it — and
         # without it the two look identical from the outside.
         print(f"[JARVIS] 📤 {name} ({(time.monotonic() - _t_tool) * 1000:.0f} ms) "
-              f"→ {str(result)[:80]}")
+              f"→ {self._tool_log_safe(result)[:80]}")
 
         # A tool that declared itself NON_BLOCKING also says when its answer may
         # re-enter the conversation. Without this the model finishes whatever it

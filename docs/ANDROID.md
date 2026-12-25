@@ -50,6 +50,12 @@ O APK também aceita o certificado autoassinado do dashboard (com confirmação
 na primeira conexão), removendo o bloqueio de "certificado não confiável" do
 navegador.
 
+Quando o microfone está ativo, o app sobe um **foreground service** com
+notificação ("JARVIS microphone active") para manter a captura com a tela
+desligada/segundo plano (Android 14+ exige tipo `microphone`). O botão MIC
+também tenta renovar o token de sessão via `device_token` (`/api/device-login`)
+antes de conectar, cobrindo reinícios do desktop.
+
 ## 2. Build do APK com o Android SDK (Windows / Linux / macOS)
 
 O caminho recomendado na máquina de desenvolvimento Windows usa o Android SDK
@@ -75,16 +81,26 @@ O script (`android/build_apk.py`) executa, nesta ordem:
 Saída: `android/apk/JARVIS-Mark-LVIII-debug.apk` (APK assinado com a chave de
 debug e verificado por `apksigner verify`; já incluído no repositório pronto
 para instalar no celular).
-(assine com sua própria keystore para distribuição: `--keystore`,
-`--storepass`, `--keyalias`, `--keypass`).
+
+Build de release (sua keystore; **não commitar** a keystore/senha):
+
+```powershell
+python android/build_apk.py `
+  --keystore C:\caminho\release.keystore `
+  --keyalias jarvis `
+  --storepass SUA_SENHA `
+  --keypass SUA_SENHA `
+  --output android/apk/JARVIS-Mark-LVIII-release.apk
+```
 
 ### Estrutura do app Android
 
 | Arquivo | Função |
 | --- | --- |
-| `android/app/src/main/AndroidManifest.xml` | permissões (`INTERNET`, `RECORD_AUDIO`, `FOREGROUND_SERVICE`), `android:exported`, `usesCleartextTraffic` |
-| `android/app/src/main/java/.../MainActivity.java` | WebView do dashboard, URL persistida, pareamento por QR, diálogo de certificado autoassinado, botão MIC nativo |
+| `android/app/src/main/AndroidManifest.xml` | permissões (`INTERNET`, `RECORD_AUDIO`, `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE_MICROPHONE`), `android:exported`, `usesCleartextTraffic` |
+| `android/app/src/main/java/.../MainActivity.java` | WebView do dashboard, URL persistida, pareamento por QR, diálogo de certificado autoassinado, botão MIC nativo com auto-reconexão por `device_token` |
 | `android/app/src/main/java/.../PhoneMicClient.java` | cliente WebSocket RFC 6455 (sem dependências externas) para `/ws/phone-audio` |
+| `android/app/src/main/java/.../MicService.java` | foreground service/notificação enquanto o microfone está ativo (tela desligada/segundo plano) |
 | `android/app/src/main/res/xml/network_security_config.xml` | permite HTTP somente na rede local/private LAN |
 | `android/build_apk.py` | orquestra o build com o Android SDK e valida o APK assinado |
 

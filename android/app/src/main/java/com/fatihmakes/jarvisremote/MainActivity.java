@@ -34,9 +34,25 @@ import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
 import java.util.Arrays;
+
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 
 /**
  * JARVIS Mark LVIII Android companion.
@@ -55,8 +71,10 @@ public class MainActivity extends Activity {
     private static final String KEY_URL = "server_url";
     private static final String KEY_TOKEN = "session_token";
     private static final String KEY_KEY = "session_key";
+    private static final String KEY_DEVICE = "device_token";
     private static final int REQ_RECORD_AUDIO = 42;
     private static final int REQ_FILE_CHOOSER = 43;
+    private static final int REQ_POST_NOTIFICATIONS = 44;
 
     private WebView web;
     private Button micBtn;
@@ -283,17 +301,19 @@ public class MainActivity extends Activity {
     private void restoreSession(final WebView v, String url) {
         v.evaluateJavascript(
                 "JSON.stringify([sessionStorage.getItem('jarvis_token'),"
-                        + "sessionStorage.getItem('jarvis_key')])",
+                        + "sessionStorage.getItem('jarvis_key'),"
+                        + "localStorage.getItem('jarvis_device_token')])",
                 new ValueCallback<String>() {
                     public void onReceiveValue(String value) {
                         try {
                             JSONArray arr = new JSONArray(unquote(value));
                             String t = arr.isNull(0) ? "" : arr.getString(0);
                             String k = arr.isNull(1) ? "" : arr.getString(1);
-                            if (!t.isEmpty()) {
-                                prefs.edit().putString(KEY_TOKEN, t)
-                                        .putString(KEY_KEY, k).apply();
-                            }
+                            String d = arr.length() > 2 && !arr.isNull(2) ? arr.getString(2) : "";
+                            SharedPreferences.Editor ed = prefs.edit();
+                            if (!t.isEmpty()) ed.putString(KEY_TOKEN, t).putString(KEY_KEY, k);
+                            if (!d.isEmpty()) ed.putString(KEY_DEVICE, d);
+                            ed.apply();
                         } catch (Exception ignored) {
                         }
                     }
@@ -337,22 +357,137 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO);
             return;
         }
-        // Read the bearer token the dashboard stored in sessionStorage on login;
-        // fall back to the remembered session if WebView was recreated.
-        web.evaluateJavascript("sessionStorage.getItem('jarvis_token')",
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_POST_NOTIFICATIONS);
+            return;
+        }
+        // Read token + device token from WebView storage, then refresh session
+        // via /api/device-login when possible (survives desktop restarts).
+        web.evaluateJavascript(
+                "JSON.stringify([sessionStorage.getItem('jarvis_token'),"
+                        + "localStorage.getItem('jarvis_device_token')])",
                 new ValueCallback<String>() {
                     public void onReceiveValue(String value) {
-                        String token = unquote(value);
-                        if (token.isEmpty()) {
-                            token = prefs.getString(KEY_TOKEN, "");
+                        String token = "";
+                        String device = prefs.getString(KEY_DEVICE, "");
+                        try {
+                            JSONArray arr = new JSONArray(unquote(value));
+                            if (!arr.isNull(0)) token = arr.getString(0);
+                            if (arr.length() > 1 && !arr.isNull(1) && !arr.getString(1).isEmpty()) {
+                                device = arr.getString(1);
+                            }
+                        } catch (Exception ignored) {
                         }
-                        if (token.isEmpty()) {
-                            toast("Pair with JARVIS first (QR code or 8-character key)");
+                        if (token.isEmpty()) token = prefs.getString(KEY_TOKEN, "");
+                        final String fallback = token;
+                        final String dev = device;
+                        if (dev.isEmpty()) {
+                            if (fallback.isEmpty()) {
+                                toast("Pair with JARVIS first (QR code or 8-character key)");
+                            } else {
+                                startMic(fallback);
+                            }
                             return;
                         }
-                        startMic(token);
+                        new Thread(new Runnable() {
+                            public void run() {
+                                String fresh = refreshSessionToken(dev);
+                                final String use = !fresh.isEmpty() ? fresh : fallback;
+                                if (use.isEmpty()) {
+                                    runOnUiThread(new Runnable() {
+                                        public void run() {
+                                            toast("Pair with JARVIS first (QR code or 8-character key)");
+                                        }
+                                    });
+                                    return;
+                                }
+                                startMic(use);
+                            }
+                        }, "jarvis-device-login").start();
                     }
                 });
+    }
+
+    /**
+     * Exchange a remembered device token for a fresh dashboard session token.
+     * Uses the same /api/device-login endpoint as login.html. Returns "" on failure.
+     */
+    private String refreshSessionToken(String deviceToken) {
+        String base = prefs.getString(KEY_URL, "");
+        if (base.isEmpty() || deviceToken == null || deviceToken.isEmpty()) return "";
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(base.replaceAll("/+$", "") + "/api/device-login");
+            conn = (HttpURLConnection) url.openConnection();
+            trustDashboardHttps(conn);
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(4000);
+            conn.setReadTimeout(4000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            byte[] body = ("{\"device_token\":" + JSONObject.quote(deviceToken) + "}")
+                    .getBytes("UTF-8");
+            OutputStream os = conn.getOutputStream();
+            os.write(body);
+            os.close();
+            int code = conn.getResponseCode();
+            InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+            String resp = readAll(is);
+            if (code < 200 || code >= 300) return "";
+            JSONObject json = new JSONObject(resp);
+            if (!json.optBoolean("ok", false)) return "";
+            final String tok = json.optString("token", "");
+            final String key = json.optString("key", prefs.getString(KEY_KEY, ""));
+            if (tok.isEmpty()) return "";
+            prefs.edit().putString(KEY_TOKEN, tok).putString(KEY_KEY, key).apply();
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    if (web != null) {
+                        web.evaluateJavascript(
+                                "sessionStorage.setItem('jarvis_token'," + jsQuote(tok) + ");"
+                                        + "sessionStorage.setItem('jarvis_key'," + jsQuote(key) + ");",
+                                null);
+                    }
+                }
+            });
+            return tok;
+        } catch (Exception e) {
+            Log.w(TAG, "Device token refresh failed: " + e.getMessage());
+            return "";
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static void trustDashboardHttps(HttpURLConnection conn) {
+        if (!(conn instanceof HttpsURLConnection)) return;
+        try {
+            TrustManager[] tm = new TrustManager[]{new X509TrustManager() {
+                public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+                public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+                public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+            }};
+            SSLContext ctx = SSLContext.getInstance("TLS");
+            ctx.init(null, tm, new SecureRandom());
+            HttpsURLConnection https = (HttpsURLConnection) conn;
+            https.setSSLSocketFactory(ctx.getSocketFactory());
+            https.setHostnameVerifier(new HostnameVerifier() {
+                public boolean verify(String hostname, SSLSession session) { return true; }
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String readAll(InputStream is) throws IOException {
+        if (is == null) return "";
+        BufferedReader br = new BufferedReader(new InputStreamReader(is, "UTF-8"));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) sb.append(line);
+        br.close();
+        return sb.toString();
     }
 
     private static String unquote(String json) {
@@ -364,35 +499,57 @@ public class MainActivity extends Activity {
 
     private synchronized void startMic(final String token) {
         if (micOn) return;
-        String base = prefs.getString(KEY_URL, "");
+        final String base = prefs.getString(KEY_URL, "");
         if (base.isEmpty()) {
             toast("Enter the JARVIS server address first");
             return;
         }
-        String wsUrl = base.replaceFirst("^http://", "ws://")
-                .replaceFirst("^https://", "wss://")
-                .replaceAll("/+$", "")
-                + "/ws/phone-audio?token=" + Uri.encode(token);
         mic = new PhoneMicClient();
         micOn = true;
+        startMicService();
         runOnUiThread(new Runnable() {
             public void run() { micBtn.setText("⏹ STOP MIC"); }
         });
         micThread = new Thread(new Runnable() {
             public void run() {
+                boolean retried = false;
+                String activeToken = token;
                 try {
-                    mic.connect(wsUrl);
-                    int min = AudioRecord.getMinBufferSize(16000,
-                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-                    if (min <= 0) throw new IOException("Microphone unavailable");
-                    int chunk = Math.max(min, 3200); // ~100 ms of 16 kHz mono PCM16
-                    recorder = new AudioRecord(MediaRecorder.AudioSource.MIC, 16000,
-                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, chunk);
-                    recorder.startRecording();
-                    byte[] buf = new byte[3200];
                     while (micOn && !Thread.currentThread().isInterrupted()) {
-                        int n = recorder.read(buf, 0, buf.length);
-                        if (n > 0) mic.send(Arrays.copyOf(buf, n));
+                        String wsUrl = base.replaceFirst("^http://", "ws://")
+                                .replaceFirst("^https://", "wss://")
+                                .replaceAll("/+$", "")
+                                + "/ws/phone-audio?token=" + Uri.encode(activeToken);
+                        try {
+                            mic.connect(wsUrl);
+                            int min = AudioRecord.getMinBufferSize(16000,
+                                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                            if (min <= 0) throw new IOException("Microphone unavailable");
+                            int chunk = Math.max(min, 3200); // ~100 ms of 16 kHz mono PCM16
+                            recorder = new AudioRecord(MediaRecorder.AudioSource.MIC, 16000,
+                                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, chunk);
+                            recorder.startRecording();
+                            byte[] buf = new byte[3200];
+                            while (micOn && !Thread.currentThread().isInterrupted()) {
+                                int n = recorder.read(buf, 0, buf.length);
+                                if (n > 0) mic.send(Arrays.copyOf(buf, n));
+                            }
+                            return;
+                        } catch (IOException e) {
+                            // Stale session token after desktop restart: refresh once.
+                            if (!retried) {
+                                retried = true;
+                                String dev = prefs.getString(KEY_DEVICE, "");
+                                String fresh = refreshSessionToken(dev);
+                                if (!fresh.isEmpty() && !fresh.equals(activeToken)) {
+                                    activeToken = fresh;
+                                    if (mic != null) mic.close();
+                                    mic = new PhoneMicClient();
+                                    continue;
+                                }
+                            }
+                            throw e;
+                        }
                     }
                 } catch (final Exception e) {
                     Log.w(TAG, "Phone mic stopped: " + e.getMessage());
@@ -409,6 +566,7 @@ public class MainActivity extends Activity {
 
     private synchronized void stopMic() {
         micOn = false;
+        stopMicService();
         if (recorder != null) {
             try { recorder.stop(); } catch (Exception ignored) {}
             try { recorder.release(); } catch (Exception ignored) {}
@@ -423,6 +581,29 @@ public class MainActivity extends Activity {
                 if (micBtn != null) micBtn.setText("🎤 MIC");
             }
         });
+    }
+
+    private void startMicService() {
+        try {
+            Intent i = new Intent(this, MicService.class);
+            i.setAction(MicService.ACTION_START);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(i);
+            } else {
+                startService(i);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Foreground mic service unavailable: " + e.getMessage());
+        }
+    }
+
+    private void stopMicService() {
+        try {
+            Intent i = new Intent(this, MicService.class);
+            i.setAction(MicService.ACTION_STOP);
+            startService(i);
+        } catch (Exception ignored) {
+        }
     }
 
     private void toast(String msg) {
@@ -448,6 +629,9 @@ public class MainActivity extends Activity {
             toggleMic();
         } else if (code == REQ_RECORD_AUDIO) {
             toast("Microphone permission is needed for voice commands");
+        } else if (code == REQ_POST_NOTIFICATIONS) {
+            // Notification is optional; mic can still run.
+            toggleMic();
         }
     }
 

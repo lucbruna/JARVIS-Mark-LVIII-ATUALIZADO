@@ -7,9 +7,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.net.URI;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
@@ -36,7 +41,7 @@ final class PhoneMicClient {
     private volatile boolean open;
 
     /** Connect to ws(s)://host:port/ws/phone-audio?token=... */
-    synchronized void connect(String wsUrl) throws IOException {
+    synchronized void connect(String wsUrl, String expectedFingerprint) throws IOException {
         close();
         URI uri = URI.create(wsUrl);
         String scheme = uri.getScheme() == null ? "ws" : uri.getScheme().toLowerCase();
@@ -45,7 +50,7 @@ final class PhoneMicClient {
         int port = uri.getPort() > 0 ? uri.getPort() : (tls ? 443 : 80);
         if (host == null) throw new IOException("Invalid dashboard URL");
 
-        socket = tls ? trustAllSocketFactory().createSocket(host, port) : new Socket(host, port);
+        socket = tls ? tlsSocket(host, port, expectedFingerprint) : new Socket(host, port);
         socket.setSoTimeout(8000);
         socket.setTcpNoDelay(true);
         out = socket.getOutputStream();
@@ -196,20 +201,53 @@ final class PhoneMicClient {
         }
     }
 
-    private static SSLSocketFactory trustAllSocketFactory() throws IOException {
+    private static Socket tlsSocket(String host, int port, String expectedFingerprint) throws IOException {
         try {
-            // The dashboard uses a per-install self-signed certificate on the LAN.
-            // MainActivity asks the user to accept it before connecting.
-            TrustManager[] tm = {new X509TrustManager() {
+            SSLSocket ssl;
+            if (expectedFingerprint == null || expectedFingerprint.isEmpty()) {
+                // Publicly trusted certificates use Android's normal trust store.
+                ssl = (SSLSocket) SSLSocketFactory.getDefault().createSocket(host, port);
+            } else {
+                final String expected = expectedFingerprint.toLowerCase(java.util.Locale.ROOT);
+                TrustManager[] tm = {new X509TrustManager() {
                 public void checkClientTrusted(X509Certificate[] chain, String authType) {}
-                public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+                public void checkServerTrusted(X509Certificate[] chain, String authType)
+                        throws CertificateException {
+                    if (chain == null || chain.length == 0
+                            || !fingerprint(chain[0]).equals(expected)) {
+                        throw new CertificateException("Dashboard certificate pin mismatch");
+                    }
+                }
                 public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-            }};
-            SSLContext ctx = SSLContext.getInstance("TLS");
-            ctx.init(null, tm, RNG);
-            return ctx.getSocketFactory();
+                }};
+                SSLContext ctx = SSLContext.getInstance("TLS");
+                ctx.init(null, tm, RNG);
+                ssl = (SSLSocket) ctx.getSocketFactory().createSocket(host, port);
+            }
+            ssl.startHandshake();
+            HostnameVerifier verifier = HttpsURLConnection.getDefaultHostnameVerifier();
+            if (!verifier.verify(host, ssl.getSession())) {
+                ssl.close();
+                throw new IOException("Dashboard certificate does not match " + host);
+            }
+            return ssl;
         } catch (Exception e) {
+            if (e instanceof IOException) throw (IOException) e;
             throw new IOException("TLS init failed", e);
+        }
+    }
+
+    private static String fingerprint(X509Certificate certificate) throws CertificateException {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(certificate.getEncoded());
+            char[] hex = "0123456789abcdef".toCharArray();
+            StringBuilder out = new StringBuilder(digest.length * 2);
+            for (byte value : digest) {
+                out.append(hex[(value >>> 4) & 0x0f]).append(hex[value & 0x0f]);
+            }
+            return out.toString();
+        } catch (java.security.GeneralSecurityException e) {
+            throw new CertificateException("Could not fingerprint dashboard certificate", e);
         }
     }
 

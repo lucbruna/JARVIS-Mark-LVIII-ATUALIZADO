@@ -1,5 +1,8 @@
 # Android: conexão com o celular e build do APK (Mark LVIII)
 
+> O LVIII inclui também o app Android standalone Kivy, portado e adaptado do LVI.
+> Veja [ANDROID_MOBILE.md](ANDROID_MOBILE.md) para build, recursos e limites.
+
 O JARVIS Mark LVIII é uma aplicação desktop PyQt6. O celular Android **não
 executa o HUD PyQt** — ele se conecta ao **dashboard remoto** que já roda no
 computador (`dashboard/server.py`) via QR Code, WebSocket e microfone.
@@ -46,9 +49,10 @@ Android quando o dashboard roda em HTTP. O APK companion evita isso: o botão
 **MIC** captura o áudio nativamente com `AudioRecord` (16 kHz, PCM16, mono) e
 envia direto para `/ws/phone-audio?token=...`, funcionando em HTTP ou HTTPS.
 
-O APK também aceita o certificado autoassinado do dashboard (com confirmação
-na primeira conexão), removendo o bloqueio de "certificado não confiável" do
-navegador.
+O APK também aceita o certificado autoassinado do dashboard com confirmação
+explícita. O diálogo exibe a impressão digital SHA-256; a conexão de microfone
+via WSS verifica essa mesma impressão digital e o hostname antes de enviar o
+token da sessão. Uma alteração do certificado exige nova aprovação.
 
 Quando o microfone está ativo, o app sobe um **foreground service** com
 notificação ("JARVIS microphone active") para manter a captura com a tela

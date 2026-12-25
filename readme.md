@@ -6,6 +6,7 @@
 > **148 plugins** · **JARVIS ULTRA** (Ctrl+Shift+J) · **centro ULTRA 3D** · gestos de mão · reconhecimento facial · globo terrestre **em tempo real** (Himawari-9) · câmeras residenciais · wake word "Hey Jarvis" · engine Gemini Live + provedores locais/opensource.
 > Baseado no Mark-LVIII do FatihMakes, turbinado com a tecnologia da linha Mark-LVI Atualizado.
 > **Como rodar:** `py -3.12 -m venv .venv` → `.\.venv\Scripts\python setup.py` → `.\.venv\Scripts\python -u main.py` (ou dois cliques no `iniciar.bat`).
+> **Contribuir e acompanhar mudanças:** [guia](CONTRIBUTING.md) · [compatibilidade e testes](docs/COMPATIBILITY.md) · [changelog](CHANGELOG.md).
 
 ---
 

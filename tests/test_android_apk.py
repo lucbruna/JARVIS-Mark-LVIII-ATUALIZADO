@@ -63,6 +63,20 @@ class AndroidSourceTest(unittest.TestCase):
         self.assertIn("AudioRecord", main)
         self.assertIn("16000", main)
 
+    def test_microphone_tls_uses_user_accepted_certificate_pin(self):
+        main = (JAVA_DIR / "com" / "fatihmakes" / "jarvisremote" / "MainActivity.java").read_text(encoding="utf-8")
+        mic = (JAVA_DIR / "com" / "fatihmakes" / "jarvisremote" / "PhoneMicClient.java").read_text(encoding="utf-8")
+        self.assertIn('putString(pinKey, pin)', main)
+        self.assertIn('getByteArray("x509-certificate")', main)
+        self.assertIn('mic.connect(wsUrl, expectedFingerprint)', main)
+        self.assertIn("Dashboard certificate pin mismatch", mic)
+        self.assertIn("getDefaultHostnameVerifier", mic)
+        self.assertNotIn("trustAllSocketFactory", mic)
+        self.assertIn("sameOrigin(request.getOrigin().toString(), dashboard)", main)
+        self.assertIn("request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE})", main)
+        self.assertIn('!isPrivateHttpHost(uri.getHost())', main)
+        self.assertIn("Unencrypted dashboard connections are limited to private LAN addresses", main)
+
     def test_build_script_and_wrapper_exist(self):
         self.assertTrue((ANDROID / "build_apk.py").is_file())
         self.assertTrue((ANDROID / "build_apk.ps1").is_file())

@@ -44,6 +44,9 @@ __pycache__/
 *.so
 build/
 dist/
+# Buildozer output for the standalone Android app.
+android/.buildozer/
+android/bin/
 # installer artifacts (payload is rebuilt by build_installer.ps1)
 Output/
 installer/payload/

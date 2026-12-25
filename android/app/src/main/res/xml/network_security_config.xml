@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The JARVIS dashboard runs on the user's own LAN, usually over plain HTTP
-     (HTTPS with a self-signed certificate is opt-in). Cleartext is therefore
-     allowed for LAN addresses; the pairing key and token still gate access. -->
+<!-- The dashboard supports plain HTTP on a private LAN. Android's XML network
+     policy cannot express a dynamic private-IP range, so MainActivity validates
+     the chosen dashboard host and filters non-private HTTP requests in WebView. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>

@@ -14,6 +14,7 @@ import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.net.Uri;
+import android.net.http.SslCertificate;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
@@ -25,6 +26,7 @@ import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -37,15 +39,20 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URL;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.Arrays;
+import java.util.Collections;
 
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
@@ -132,6 +139,18 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
+                Uri uri = req.getUrl();
+                if ("http".equalsIgnoreCase(uri.getScheme())
+                        && !isPrivateHttpHost(uri.getHost())) {
+                    return new WebResourceResponse("text/plain", "utf-8", 403,
+                            "Blocked non-LAN HTTP request", Collections.<String, String>emptyMap(),
+                            new ByteArrayInputStream(new byte[0]));
+                }
+                return null;
+            }
+
+            @Override
             public void onPageFinished(WebView v, String url) {
                 restoreSession(v, url);
             }
@@ -141,14 +160,31 @@ public class MainActivity extends Activity {
             public void onReceivedSslError(WebView v, final SslErrorHandler handler,
                                            android.net.http.SslError error) {
                 // The dashboard generates its own self-signed LAN certificate.
-                // Ask once instead of silently trusting or blocking all TLS.
+                // Ask before trusting it, then pin the exact certificate for
+                // the native microphone WebSocket as well as this WebView.
+                final String url = error.getUrl();
+                final String pinKey = certificatePinKey(url);
+                final String pin;
+                try {
+                    pin = certificateFingerprint(error.getCertificate());
+                } catch (Exception e) {
+                    handler.cancel();
+                    toast("Could not read the dashboard certificate");
+                    return;
+                }
+                final String host = Uri.parse(url).getHost();
                 new AlertDialog.Builder(MainActivity.this)
                         .setTitle("JARVIS certificate")
-                        .setMessage("The dashboard uses a self-signed certificate on your "
-                                + "local network. Trust it for this connection?\n\n"
-                                + error.getPrimaryError())
+                        .setMessage("The dashboard certificate is not trusted by Android. "
+                                + "Only approve it if this is the certificate shown by your "
+                                + "JARVIS computer.\n\nHost: " + host
+                                + "\nSHA-256: " + pin
+                                + "\n\n" + error.getPrimaryError())
                         .setPositiveButton("Trust", new DialogInterface.OnClickListener() {
-                            public void onClick(DialogInterface d, int w) { handler.proceed(); }
+                            public void onClick(DialogInterface d, int w) {
+                                prefs.edit().putString(pinKey, pin).apply();
+                                handler.proceed();
+                            }
                         })
                         .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int w) { handler.cancel(); }
@@ -162,6 +198,17 @@ public class MainActivity extends Activity {
             public void onPermissionRequest(final PermissionRequest request) {
                 runOnUiThread(new Runnable() {
                     public void run() {
+                        String dashboard = prefs.getString(KEY_URL, "");
+                        if (!sameOrigin(request.getOrigin().toString(), dashboard)) {
+                            request.deny();
+                            return;
+                        }
+                        String[] resources = request.getResources();
+                        if (resources.length != 1
+                                || !PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0])) {
+                            request.deny();
+                            return;
+                        }
                         for (String res : request.getResources()) {
                             if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)
                                     && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
@@ -170,7 +217,7 @@ public class MainActivity extends Activity {
                                 return;
                             }
                         }
-                        request.grant(request.getResources());
+                        request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
                     }
                 });
             }
@@ -281,13 +328,85 @@ public class MainActivity extends Activity {
 
     private void loadDashboardUrl(String url) {
         Uri u = Uri.parse(url);
-        if (("http".equalsIgnoreCase(u.getScheme()) || "https".equalsIgnoreCase(u.getScheme()))
-                && u.getHost() != null && !u.getHost().isEmpty()) {
-            String origin = u.getScheme().toLowerCase() + "://" + u.getHost()
-                    + (u.getPort() > 0 ? ":" + u.getPort() : "");
-            prefs.edit().putString(KEY_URL, origin).apply();
+        String scheme = u.getScheme();
+        String host = u.getHost();
+        if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                || host == null || host.isEmpty()) {
+            toast("Enter a valid HTTP or HTTPS dashboard address");
+            return;
         }
+        if ("http".equalsIgnoreCase(scheme) && !isPrivateHttpHost(host)) {
+            toast("Unencrypted dashboard connections are limited to private LAN addresses");
+            return;
+        }
+        String origin = scheme.toLowerCase(java.util.Locale.ROOT) + "://" + host
+                + (u.getPort() > 0 ? ":" + u.getPort() : "");
+        prefs.edit().putString(KEY_URL, origin).apply();
         web.loadUrl(url);
+    }
+
+    private static boolean isPrivateHttpHost(String host) {
+        if (host == null) return false;
+        if ("localhost".equalsIgnoreCase(host)) return true;
+        if (host.indexOf(':') >= 0) {
+            try {
+                byte[] address = InetAddress.getByName(host).getAddress();
+                if (address.length == 4) return isPrivateIpv4(address);
+                if (address.length == 16) {
+                    boolean uniqueLocal = (address[0] & 0xfe) == 0xfc;
+                    InetAddress parsed = InetAddress.getByAddress(address);
+                    return uniqueLocal || parsed.isLoopbackAddress()
+                            || parsed.isLinkLocalAddress() || parsed.isSiteLocalAddress();
+                }
+            } catch (Exception ignored) {
+            }
+            return false;
+        }
+        String[] parts = host.split("\\.", -1);
+        if (parts.length != 4) return false;
+        byte[] address = new byte[4];
+        try {
+            for (int i = 0; i < parts.length; i++) {
+                int value = Integer.parseInt(parts[i]);
+                if (value < 0 || value > 255) return false;
+                address[i] = (byte) value;
+            }
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        return isPrivateIpv4(address);
+    }
+
+    private static boolean isPrivateIpv4(byte[] address) {
+        int first = address[0] & 0xff;
+        int second = address[1] & 0xff;
+        return first == 10 || first == 127
+                || (first == 172 && second >= 16 && second <= 31)
+                || (first == 192 && second == 168);
+    }
+
+    private static String certificatePinKey(String url) {
+        Uri u = Uri.parse(url);
+        String host = u.getHost();
+        if (host == null) return "certificate_pin_invalid";
+        int port = u.getPort() > 0 ? u.getPort()
+                : ("https".equalsIgnoreCase(u.getScheme()) ? 443 : 80);
+        return "certificate_pin_" + host.toLowerCase(java.util.Locale.ROOT) + "_" + port;
+    }
+
+    private static String certificateFingerprint(SslCertificate certificate) throws Exception {
+        Bundle state = SslCertificate.saveState(certificate);
+        byte[] der = state == null ? null : state.getByteArray("x509-certificate");
+        if (der == null || der.length == 0) throw new IOException("Certificate data unavailable");
+        X509Certificate x509 = (X509Certificate) CertificateFactory.getInstance("X.509")
+                .generateCertificate(new ByteArrayInputStream(der));
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(x509.getEncoded());
+        char[] hex = "0123456789abcdef".toCharArray();
+        StringBuilder out = new StringBuilder(digest.length * 2);
+        for (byte value : digest) {
+            out.append(hex[(value >>> 4) & 0x0f]).append(hex[value & 0x0f]);
+        }
+        return out.toString();
     }
 
     /**
@@ -500,6 +619,7 @@ public class MainActivity extends Activity {
     private synchronized void startMic(final String token) {
         if (micOn) return;
         final String base = prefs.getString(KEY_URL, "");
+        final String expectedFingerprint = prefs.getString(certificatePinKey(base), "");
         if (base.isEmpty()) {
             toast("Enter the JARVIS server address first");
             return;
@@ -521,7 +641,7 @@ public class MainActivity extends Activity {
                                 .replaceAll("/+$", "")
                                 + "/ws/phone-audio?token=" + Uri.encode(activeToken);
                         try {
-                            mic.connect(wsUrl);
+                            mic.connect(wsUrl, expectedFingerprint);
                             int min = AudioRecord.getMinBufferSize(16000,
                                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
                             if (min <= 0) throw new IOException("Microphone unavailable");

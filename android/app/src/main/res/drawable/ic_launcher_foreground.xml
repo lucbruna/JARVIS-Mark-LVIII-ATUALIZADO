@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer HUD ring -->
+    <path
+        android:strokeColor="#6366F1"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M 54,22 A 32,32 0 1,1 53.9,22" />
+    <!-- Stylised J -->
+    <path
+        android:fillColor="#DDE3ED"
+        android:pathData="M 60,34 L 68,34 L 68,62 C 68,73 62,79 52,79 C 43,79 37,73 37,63 L 37,60 L 45,60 L 45,63 C 45,68 48,71 52,71 C 57,71 60,68 60,62 Z" />
+    <!-- Core dot -->
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M 54,40 A 4,4 0 1,0 54.01,40" />
+</vector>

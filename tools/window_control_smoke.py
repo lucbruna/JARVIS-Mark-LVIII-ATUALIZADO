@@ -4,7 +4,7 @@ then closed. It never names an app the user may have open: Windows 11's
 Notepad, for one, is a single program, and a test "on Notepad" reached the
 user's own window too (2026-11-03).
 
-    python tools/test_window_control.py
+    python tools/window_control_smoke.py
 """
 import ctypes
 import os

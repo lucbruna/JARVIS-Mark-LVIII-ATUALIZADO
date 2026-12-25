@@ -34,10 +34,10 @@ def _capture_webcam(camera_index: int = 0) -> Path:
     try:
         import cv2
     except Exception as e:
-        raise RuntimeError("OpenCV (cv2) nÃ£o instalado para captura de webcam.") from e
+        raise RuntimeError("OpenCV (cv2) não instalado para captura de webcam.") from e
     cap = cv2.VideoCapture(camera_index)
     if not cap.isOpened():
-        raise RuntimeError(f"NÃ£o foi possÃ­vel abrir a webcam (Ã­ndice {camera_index}).")
+        raise RuntimeError(f"Não foi possível abrir a webcam (índice {camera_index}).")
     frame = None
     for _ in range(8):
         ok, frame = cap.read()
@@ -61,8 +61,8 @@ def _ocr_image(path: Path) -> str:
     except Exception:
         pass
     return _gemini_text(
-        "Extraia TODO o texto visÃ­vel nesta imagem/documento. Preserve tabelas com | quando possÃ­vel. "
-        "Retorne apenas o texto extraÃ­do.",
+        "Extraia TODO o texto visível nesta imagem/documento. Preserve tabelas com | quando possível. "
+        "Retorne apenas o texto extraído.",
         image_path=path,
     )
 
@@ -120,7 +120,7 @@ def _export_text(text: str, out_path: Path, title: str = "Documento") -> Path:
         try:
             from openpyxl import Workbook
         except Exception as e:
-            raise RuntimeError("openpyxl nÃ£o instalado para exportar xlsx.") from e
+            raise RuntimeError("openpyxl não instalado para exportar xlsx.") from e
         wb = Workbook(); ws = wb.active; ws.title = "Dados"
         rows = []
         for line in text.splitlines():
@@ -171,17 +171,26 @@ def office_workflow(params: dict) -> str:
     docs.mkdir(parents=True, exist_ok=True)
     stamp = int(time.time())
 
-    if action == "scan_to_document":
+    if action in ("scan_to_document", "scan_table_to_excel"):
         src = Path(source_path) if source_path else _capture_webcam(camera_index)
         if not src.exists():
-            return outcome.unverified("office_workflow", f"Arquivo nÃ£o encontrado: {src}")
+            return outcome.unverified("office_workflow", f"Arquivo não encontrado: {src}")
         text = _ocr_image(src)
         if not text:
-            return outcome.unverified("office_workflow", "NÃ£o consegui extrair texto da imagem/documento.")
+            return outcome.unverified("office_workflow", "Não consegui extrair texto da imagem/documento.")
+        if action == "scan_table_to_excel" or out_format == "xlsx":
+            structured = _gemini_text(
+                "Extraia a(s) tabela(s) do texto abaixo e devolva SOMENTE TSV (colunas separadas por TAB, uma linha por registro). "
+                "Mantenha cabeçalho e valores fiéis. Sem explicações.\n\nTEXTO:\n" + text[:12000],
+                tier=gemini.SMART,
+            ) or text
+            out = docs / f"{out_name}_{stamp}.xlsx"
+            final = _export_text(structured, out, title=title)
+            return outcome.done("office_workflow", action=action, source=str(src), output=str(final), chars=len(structured), format="xlsx")
         structured = _gemini_text(
-            "Organize o texto abaixo em um documento limpo e bem formatado em portuguÃªs. "
-            "Corrija quebras de OCR Ã³bvias, preserve valores, nomes e tabelas. "
-            "Use tÃ­tulos Markdown (#/##) e listas quando fizer sentido.\n\nTEXTO:\n" + text[:12000],
+            "Organize o texto abaixo em um documento limpo e bem formatado em português. "
+            "Corrija quebras de OCR óbvias, preserve valores, nomes e tabelas. "
+            "Use títulos Markdown (#/##) e listas quando fizer sentido.\n\nTEXTO:\n" + text[:12000],
             tier=gemini.SMART,
         ) or text
         out = docs / f"{out_name}_{stamp}.{out_format}"
@@ -190,21 +199,22 @@ def office_workflow(params: dict) -> str:
 
     if action == "transcribe_audio":
         if not source_path:
-            return outcome.unverified("office_workflow", "Informe file_path do Ã¡udio para transcrever.")
+            return outcome.unverified("office_workflow", "Informe file_path do áudio para transcrever.")
         src = Path(source_path)
         if not src.exists():
-            return outcome.unverified("office_workflow", f"Ãudio nÃ£o encontrado: {src}")
+            return outcome.unverified("office_workflow", f"Áudio não encontrado: {src}")
         text = _transcribe_audio(src)
         if not text:
-            return outcome.unverified("office_workflow", "NÃ£o consegui transcrever (instale faster-whisper ou use stt_modern).")
-        out = docs / f"{out_name}_{stamp}.{out_format if out_format in ('txt', 'docx', 'pdf', 'md') else 'txt'}"
+            return outcome.unverified("office_workflow", "Não consegui transcrever (instale faster-whisper ou use stt_modern).")
+        fmt = out_format if out_format in ("txt", "docx", "pdf", "md") else "txt"
+        out = docs / f"{out_name}_{stamp}.{fmt}"
         final = _export_text(text, out, title=title)
         return outcome.done("office_workflow", action=action, source=str(src), output=str(final), chars=len(text))
 
     if action == "dictation_to_word":
         text = (params.get("text") or "").strip()
         if not text:
-            return outcome.unverified("office_workflow", "Informe text (ou use voice_dictation/stt e depois esta aÃ§Ã£o).")
+            return outcome.unverified("office_workflow", "Informe text (ou use voice_dictation/stt e depois esta ação).")
         out = Path(source_path) if source_path.lower().endswith(".docx") else (docs / f"{out_name}_{stamp}.docx")
         if source_path.lower().endswith(".docx") and Path(source_path).exists():
             from docx import Document
@@ -216,29 +226,28 @@ def office_workflow(params: dict) -> str:
             _export_text(text, out, title=title)
         return outcome.done("office_workflow", action=action, output=str(out), chars=len(text))
 
-    return outcome.unverified("office_workflow", f"AÃ§Ã£o desconhecida: {action}")
+    return outcome.unverified("office_workflow", f"Ação desconhecida: {action}")
 
 
 TOOL = {
     "name": "office_workflow",
     "description": (
         "Produtividade/home office: escaneia documento pela webcam (ou arquivo de imagem), faz OCR e exporta para Word/Excel/PDF/TXT; "
-        "transcreve Ã¡udio para documento; grava texto ditado em Word. "
-        "AÃ§Ãµes: scan_to_document, transcribe_audio, dictation_to_word."
+        "transcreve áudio para documento; grava texto ditado em Word. "
+        "Ações: scan_to_document, scan_table_to_excel, transcribe_audio, dictation_to_word."
     ),
     "parameters": {
         "type": "OBJECT",
         "properties": {
-            "action": {"type": "STRING", "description": "scan_to_document | transcribe_audio | dictation_to_word"},
-            "file_path": {"type": "STRING", "description": "Imagem/Ã¡udio/documento de origem (opcional no scan webcam)."},
+            "action": {"type": "STRING", "description": "scan_to_document | scan_table_to_excel | transcribe_audio | dictation_to_word"},
+            "file_path": {"type": "STRING", "description": "Imagem/áudio/documento de origem (opcional no scan webcam)."},
             "output_format": {"type": "STRING", "description": "docx | pdf | txt | md | xlsx"},
-            "output_name": {"type": "STRING", "description": "Nome base do arquivo de saÃ­da."},
-            "title": {"type": "STRING", "description": "TÃ­tulo do documento."},
+            "output_name": {"type": "STRING", "description": "Nome base do arquivo de saída."},
+            "title": {"type": "STRING", "description": "Título do documento."},
             "text": {"type": "STRING", "description": "Texto para dictation_to_word."},
-            "camera_index": {"type": "INTEGER", "description": "Ãndice da webcam (default 0)."},
+            "camera_index": {"type": "INTEGER", "description": "Índice da webcam (default 0)."},
         },
         "required": ["action"],
     },
     "handler": office_workflow,
 }
-

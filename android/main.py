@@ -4,8 +4,10 @@ import math
 import threading
 from kivy.app import App
 from kivy.clock import Clock
+from kivy.core.clipboard import Clipboard
 from kivy.graphics import Color, Ellipse, Line, Rectangle
 from kivy.metrics import dp
+from kivy.core.window import Window
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.gridlayout import GridLayout
@@ -86,6 +88,8 @@ class JarvisMobileApp(App):
     title = "JARVIS MOBILE"
 
     def build(self):
+        # Android's default soft input can cover dialogs instead of resizing them.
+        Window.softinput_mode = "resize"
         self.engine = MobileEngine(self.user_data_dir)
         self.online_assistant = None
         self.online_endpoint = OnlineAssistant.DEFAULT_ENDPOINT
@@ -313,13 +317,18 @@ class JarvisMobileApp(App):
         api_key = TextInput(
             text="", multiline=False, password=True, size_hint_y=None,
             height=dp(43), hint_text="Chave Gemini (nao sera salva no aparelho)",
+            input_type="text",
         )
         panel.add_widget(Label(text="ENDPOINT GEMINI / HTTPS", size_hint_y=None, height=dp(18)))
         panel.add_widget(endpoint)
         panel.add_widget(Label(text="MODELO", size_hint_y=None, height=dp(18)))
         panel.add_widget(model)
         panel.add_widget(Label(text="CHAVE GEMINI", size_hint_y=None, height=dp(18)))
-        panel.add_widget(api_key)
+        key_row = BoxLayout(size_hint_y=None, height=dp(43), spacing=dp(7))
+        key_row.add_widget(api_key)
+        paste_key = Button(text="COLAR", size_hint_x=None, width=dp(76))
+        key_row.add_widget(paste_key)
+        panel.add_widget(key_row)
         panel.add_widget(Label(
             text="A chave fica apenas na memória desta sessão. Use somente um provedor confiável.",
             size_hint_y=None, height=dp(34), font_size="10sp",
@@ -330,11 +339,36 @@ class JarvisMobileApp(App):
         buttons.add_widget(cancel)
         buttons.add_widget(activate)
         panel.add_widget(buttons)
+        scroll = ScrollView(do_scroll_x=False, bar_width=dp(4))
+        panel.size_hint_y = None
+        panel.bind(minimum_height=panel.setter("height"))
+        scroll.add_widget(panel)
         popup = Popup(
-            title="JARVIS / GEMINI ONLINE", content=panel,
-            size_hint=(0.94, 0.78), auto_dismiss=False,
+            title="JARVIS / GEMINI ONLINE", content=scroll,
+            size_hint=(0.94, 0.88), auto_dismiss=False,
         )
         cancel.bind(on_release=lambda *_: popup.dismiss())
+
+        def paste_api_key(*_):
+            clipboard_value = Clipboard.paste()
+            if clipboard_value:
+                api_key.text = clipboard_value.strip()
+                api_key.cursor = (len(api_key.text), 0)
+                api_key.focus = True
+                self._status("CHAVE COLADA • TOQUE EM CONECTAR")
+            else:
+                self._status("AREA DE TRANSFERENCIA VAZIA")
+
+        paste_key.bind(on_release=paste_api_key)
+
+        def keep_key_visible(_widget, focused):
+            if focused:
+                Clock.schedule_once(
+                    lambda _dt: scroll.scroll_to(api_key, padding=dp(16), animate=True),
+                    0.2,
+                )
+
+        api_key.bind(focus=keep_key_visible)
 
         def activate_online(*_):
             try:

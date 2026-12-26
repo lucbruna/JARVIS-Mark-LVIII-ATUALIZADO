@@ -15,6 +15,7 @@ class AndroidVoice:
         self._tts = None
         self._tts_listener = None
         self._tts_ready = False
+        self._tts_initializing = False
         self._pending_speech: Optional[str] = None
         self._closed = False
         self._paused = False
@@ -172,63 +173,135 @@ class AndroidVoice:
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
             Locale = autoclass("java.util.Locale")
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            owner = self
+
+            # A resposta mais recente fica em fila enquanto o Android inicia o motor.
+            self._pending_speech = phrase
 
             if self._tts is not None and self._tts_ready:
-                self._tts.speak(
+                result = self._tts.speak(
                     phrase, TextToSpeech.QUEUE_FLUSH, None, "jarvis-mobile"
                 )
+                if result == TextToSpeech.ERROR:
+                    self.on_status("O MOTOR DE VOZ RECUSOU A RESPOSTA")
+                    print("[Jarvis Mobile] TTS speak returned ERROR")
                 return
 
-            # Keep only the latest response while Android initializes its TTS engine.
-            self._pending_speech = phrase
-            if self._tts is None:
-                class InitListener(PythonJavaClass):
-                    __javainterfaces__ = ["android/speech/tts/TextToSpeech$OnInitListener"]
-                    __javacontext__ = "app"
+            # Não cria várias instâncias se duas respostas chegarem durante o init.
+            if self._tts_initializing:
+                return
 
-                    @java_method("(I)V")
-                    def onInit(self, status):
-                        if status == TextToSpeech.SUCCESS and not owner._closed:
-                            def finish_init(_dt):
-                                try:
-                                    language_result = owner._tts.setLanguage(
-                                        Locale.forLanguageTag("pt-BR")
-                                    )
-                                    if language_result < 0:
-                                        owner.on_status("VOZ SINTÉTICA PT-BR INDISPONÍVEL")
-                                        return
-                                    owner._tts_ready = True
-                                    pending = owner._pending_speech
-                                    if owner._paused:
-                                        return
-                                    owner._pending_speech = None
-                                    if pending:
-                                        owner._tts.speak(
-                                            pending,
-                                            TextToSpeech.QUEUE_FLUSH,
-                                            None,
-                                            "jarvis-mobile",
-                                        )
-                                except Exception as exc:
-                                    owner.on_status("FALHA AO PREPARAR A VOZ")
-                                    print(f"[Jarvis Mobile] TTS init error: {exc}")
+            # Uma inicialização anterior pode ter falhado; descarta a instância
+            # inválida para permitir nova tentativa, em vez de ficar travado sem voz.
+            if self._tts is not None:
+                try:
+                    self._tts.shutdown()
+                except Exception:
+                    pass
+                self._tts = None
+                self._tts_listener = None
+                self._tts_ready = False
+            self._tts_initializing = False
 
-                            Clock.schedule_once(finish_init, 0)
-                        else:
-                            owner._pending_speech = None
-                            Clock.schedule_once(
-                                lambda _dt: owner.on_status("SÍNTESE DE VOZ INDISPONÍVEL"),
-                                0,
+            owner = self
+
+            class InitListener(PythonJavaClass):
+                __javainterfaces__ = ["android/speech/tts/TextToSpeech$OnInitListener"]
+                __javacontext__ = "app"
+
+                @java_method("(I)V")
+                def onInit(self, status):
+                    def finish_init(_dt):
+                        owner._tts_initializing = False
+                        if owner._closed:
+                            return
+                        if status != TextToSpeech.SUCCESS or owner._tts is None:
+                            owner._tts_ready = False
+                            owner.on_status(
+                                f"FALHA AO INICIAR MOTOR DE VOZ (CÓDIGO {status})"
                             )
+                            print(f"[Jarvis Mobile] TextToSpeech onInit status={status}")
+                            try:
+                                if owner._tts is not None:
+                                    owner._tts.shutdown()
+                            except Exception:
+                                pass
+                            owner._tts = None
+                            owner._tts_listener = None
+                            return
 
-                self._tts_listener = InitListener()
-                self._tts = TextToSpeech(
-                    PythonActivity.mActivity, self._tts_listener
-                )
+                        try:
+                            # Tenta primeiro português brasileiro; alguns motores
+                            # Android reportam suporte apenas ao idioma pt.
+                            locales = (Locale("pt", "BR"), Locale("pt"))
+                            language_result = -1
+                            for locale in locales:
+                                language_result = owner._tts.setLanguage(locale)
+                                if language_result >= 0:
+                                    break
+
+                            if language_result < 0:
+                                owner._tts_ready = False
+                                owner.on_status(
+                                    "MOTOR DE VOZ ATIVO, MAS SEM DADOS DE PORTUGUÊS"
+                                )
+                                print(
+                                    "[Jarvis Mobile] TTS Portuguese unavailable; "
+                                    f"setLanguage result={language_result}"
+                                )
+                                try:
+                                    owner._tts.shutdown()
+                                except Exception:
+                                    pass
+                                owner._tts = None
+                                owner._tts_listener = None
+                                return
+
+                            owner._tts.setSpeechRate(1.0)
+                            owner._tts.setPitch(1.0)
+                            owner._tts_ready = True
+                            pending = owner._pending_speech
+                            if owner._paused:
+                                return
+                            owner._pending_speech = None
+                            if pending:
+                                result = owner._tts.speak(
+                                    pending,
+                                    TextToSpeech.QUEUE_FLUSH,
+                                    None,
+                                    "jarvis-mobile",
+                                )
+                                if result == TextToSpeech.ERROR:
+                                    owner.on_status("MOTOR DE VOZ NÃO CONSEGUIU REPRODUZIR O ÁUDIO")
+                                    print("[Jarvis Mobile] queued TTS speak returned ERROR")
+                                else:
+                                    owner.on_status("RESPOSTA FALADA")
+                        except Exception as exc:
+                            owner._tts_ready = False
+                            owner.on_status("ERRO AO CONFIGURAR A VOZ DO JARVIS")
+                            print(f"[Jarvis Mobile] TTS language/configuration error: {exc}")
+                            try:
+                                if owner._tts is not None:
+                                    owner._tts.shutdown()
+                            except Exception:
+                                pass
+                            owner._tts = None
+                            owner._tts_listener = None
+
+                    Clock.schedule_once(finish_init, 0)
+
+            self._tts_listener = InitListener()
+            self._tts_initializing = True
+            self._tts = TextToSpeech(
+                PythonActivity.mActivity, self._tts_listener
+            )
+            if self._tts is None:
+                self._tts_initializing = False
+                self.on_status("ANDROID NÃO CRIOU O MOTOR DE SÍNTESE DE VOZ")
         except Exception as exc:
-            self.on_status("SÍNTESE DE VOZ INDISPONÍVEL")
-            print(f"[Jarvis Mobile] text-to-speech unavailable: {exc}")
+            self._tts_initializing = False
+            self._tts_ready = False
+            self.on_status("FALHA NA INTEGRAÇÃO DE SÍNTESE DE VOZ")
+            print(f"[Jarvis Mobile] text-to-speech integration error: {exc}")
 
     def pause(self):
         """Stop foreground-only audio while keeping the adapter reusable."""

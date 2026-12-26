@@ -5,7 +5,8 @@ import threading
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
-from kivy.graphics import Color, Ellipse, Line, Rectangle
+from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
+from kivy.animation import Animation
 from kivy.metrics import dp
 from kivy.core.window import Window
 from kivy.uix.boxlayout import BoxLayout
@@ -84,6 +85,32 @@ class ReactorCore(Widget):
             Line(circle=(cx, cy, radius * 0.2), width=1.1)
 
 
+class HoloPanel(BoxLayout):
+    """Layered translucent panel with a luminous edge for the mobile HUD."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._surface = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(16)])
+        self._edge = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(16)), width=1.1)
+        self._highlight = Line(points=[], width=1.0)
+        with self.canvas.before:
+            Color(0.025, 0.11, 0.18, 0.76)
+            self.canvas.before.add(self._surface)
+        with self.canvas.after:
+            Color(0.15, 0.72, 0.96, 0.55)
+            self.canvas.after.add(self._edge)
+            Color(0.45, 0.9, 1.0, 0.55)
+            self.canvas.after.add(self._highlight)
+        self.bind(pos=self._sync_shape, size=self._sync_shape)
+
+    def _sync_shape(self, *_):
+        self._surface.pos = self.pos
+        self._surface.size = self.size
+        self._edge.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(16))
+        inset = dp(14)
+        self._highlight.points = [self.x + inset, self.top - dp(1), self.right - inset, self.top - dp(1)]
+
+
 class JarvisMobileApp(App):
     title = "JARVIS MOBILE"
 
@@ -106,9 +133,9 @@ class JarvisMobileApp(App):
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0),
         )
 
-        root = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(7))
+        root = BoxLayout(orientation="vertical", padding=(dp(10), dp(10)), spacing=dp(7))
         with root.canvas.before:
-            Color(0.012, 0.022, 0.052, 1)
+            Color(0.008, 0.018, 0.043, 1)
             self._bg = Rectangle(pos=root.pos, size=root.size)
         root.bind(pos=self._sync_bg, size=self._sync_bg)
 
@@ -134,8 +161,8 @@ class JarvisMobileApp(App):
         root.add_widget(header)
 
         self.status = Label(
-            text="\u25cf SISTEMA PRONTO  /  N\u00daCLEO LOCAL", color=(0.2, 0.9, 1, 1),
-            size_hint_y=None, height=dp(22), font_size="10sp", halign="left",
+            text="\u25cf SISTEMA PRONTO  /  N\u00daCLEO LOCAL", color=(0.3, 0.89, 1, 1),
+            size_hint_y=None, height=dp(24), font_size="10sp", halign="left",
         )
         root.add_widget(self.status)
         self.reminder_scheduler = AndroidReminderScheduler(
@@ -144,19 +171,8 @@ class JarvisMobileApp(App):
             )
         )
 
-        self.reactor_core = ReactorCore(size_hint_y=None, height=dp(150))
-        root.add_widget(self.reactor_core)
-
-        root.add_widget(Label(
-            text="[b]PAINEL DE COMANDO[/b]   [color=32718d]// A\u00c7\u00d5ES R\u00c1PIDAS[/color]",
-            markup=True, size_hint_y=None, height=dp(22), font_size="11sp",
-            color=(0.5, 0.84, 0.95, 1), halign="left",
-        ))
-        command_grid = GridLayout(
-            cols=3, spacing=dp(7), size_hint_y=None, height=dp(102),
-            row_default_height=dp(47), row_force_default=True,
-        )
-        quick_commands = (
+        self.reactor_core = ReactorCore(size_hint_y=None, height=dp(205))
+        self.quick_commands = (
             ("HORA", "que horas s\u00e3o"),
             ("DATA", "que dia \u00e9 hoje"),
             ("TAREFAS", "listar tarefas"),
@@ -164,19 +180,8 @@ class JarvisMobileApp(App):
             ("BATERIA", "n\u00edvel da bateria"),
             ("NOVA NOTA", "__new_note__"),
         )
-        for title, command in quick_commands:
-            action = Button(
-                text=title, background_normal="", background_down="",
-                background_color=(0.025, 0.105, 0.17, 1),
-                color=(0.43, 0.88, 1, 1), font_size="11sp", bold=True,
-                halign="center", valign="middle",
-            )
-            action.bind(on_release=lambda _button, value=command: self._quick_command(value))
-            command_grid.add_widget(action)
-        root.add_widget(command_grid)
-
         self.feed = Label(
-            text="[b][color=42d9ff]JARVIS[/color][/b]" + chr(10) + "Painel m\u00f3vel ativo. Escolha um comando r\u00e1pido ou fale comigo.",
+            text="[b][color=42d9ff]JARVIS[/color][/b]" + chr(10) + "N\u00facleo m\u00f3vel ativo. Selecione uma tela ou inicie um comando.",
             markup=True, halign="left", valign="top", size_hint_y=None,
             color=(0.82, 0.91, 1, 1), font_size="14sp",
         )
@@ -184,74 +189,198 @@ class JarvisMobileApp(App):
             width=lambda instance, value: setattr(instance, "text_size", (value, None)),
             texture_size=lambda instance, value: setattr(instance, "height", value[1] + dp(20)),
         )
-        history = ScrollView(
-            size_hint=(1, 1), do_scroll_x=False, bar_width=dp(3),
-            scroll_type=["bars", "content"],
-        )
-        history.add_widget(self.feed)
-        activity = BoxLayout(
-            orientation="vertical", padding=(dp(9), dp(5)), spacing=dp(3),
-            size_hint_y=1,
-        )
-        activity.add_widget(Label(
-            text="[color=32718d]REGISTRO DE ATIVIDADE[/color]", markup=True,
-            size_hint_y=None, height=dp(18), font_size="9sp", halign="left",
-        ))
-        activity.add_widget(history)
-        root.add_widget(activity)
-
-        composer = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(7))
         self.entry = TextInput(
             hint_text="Digite um comando para o JARVIS...", multiline=False,
-            size_hint_y=1, font_size="14sp",
+            size_hint_y=1, font_size="15sp",
             background_normal="", background_active="",
-            background_color=(0.035, 0.075, 0.13, 1),
+            background_color=(0.035, 0.095, 0.15, 1),
             foreground_color=(0.9, 0.97, 1, 1),
             hint_text_color=(0.38, 0.58, 0.7, 1),
             cursor_color=(0.2, 0.85, 1, 1), padding=(dp(11), dp(12)),
         )
         self.entry.bind(on_text_validate=lambda *_: self._send())
-        composer.add_widget(self.entry)
-        send = Button(
-            text="ENVIAR", size_hint_x=None, width=dp(76),
-            background_normal="", background_down="",
-            background_color=(0.02, 0.42, 0.68, 1), color=(0.92, 0.98, 1, 1),
-            font_size="11sp", bold=True,
-        )
-        send.bind(on_release=lambda *_: self._send())
-        composer.add_widget(send)
-        root.add_widget(composer)
 
-        actions = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(7))
-        mic = Button(
-            text="\u25c9  FALAR COM JARVIS", background_normal="", background_down="",
-            background_color=(0.02, 0.32, 0.48, 1), color=(0.7, 0.96, 1, 1),
-            font_size="12sp", bold=True,
-        )
-        mic.bind(on_release=lambda *_: self.voice.listen())
-        online = Button(
-            text="IA ONLINE", size_hint_x=None, width=dp(92),
-            background_normal="", background_down="",
-            background_color=(0.055, 0.16, 0.22, 1), color=(0.45, 0.94, 1, 1),
-            font_size="10sp",
-        )
-        online.bind(on_release=lambda *_: self._open_online_settings())
-        actions.add_widget(mic)
-        actions.add_widget(online)
-        root.add_widget(actions)
-
-        root.add_widget(Label(
-            text="[color=32718d]MODO LOCAL  \u2022  PC OPCIONAL  \u2022  CONTROLES HUD[/color]",
-            markup=True, size_hint_y=None, height=dp(18), font_size="9sp",
-        ))
+        self.view_host = BoxLayout(orientation="vertical", spacing=dp(8))
+        root.add_widget(self.view_host)
+        self.nav = BoxLayout(size_hint_y=None, height=dp(58), spacing=dp(6), padding=(dp(2), dp(2)))
+        for key, title, glyph in (
+            ("home", "INICIO", "⌂"),
+            ("commands", "COMANDOS", "◇"),
+            ("chat", "CONVERSA", "◉"),
+            ("system", "SISTEMA", "⚙"),
+        ):
+            tab = Button(
+                text=f"[size=19sp][color=48d9ff]{glyph}[/color][/size]\n[size=9sp]{title}[/size]",
+                markup=True, background_normal="", background_down="",
+                background_color=(0.022, 0.075, 0.12, 0.9),
+                color=(0.56, 0.77, 0.86, 1), font_size="9sp",
+            )
+            tab.bind(on_release=lambda _button, view=key: self._show_view(view))
+            self.nav.add_widget(tab)
+        root.add_widget(self.nav)
+        self._show_view("home")
         return root
+
+    def _scroll_page(self, content):
+        content.size_hint_y = None
+        content.bind(minimum_height=content.setter("height"))
+        scroll = ScrollView(do_scroll_x=False, bar_width=dp(3), scroll_type=["bars", "content"])
+        scroll.add_widget(content)
+        return scroll
+
+    def _holo_button(self, title, subtitle, callback, height=dp(92)):
+        button = Button(
+            text=f"[size=13sp][b]{title}[/b][/size]\n[size=10sp][color=83aebe]{subtitle}[/color][/size]",
+            markup=True, size_hint_y=None, height=height,
+            background_normal="", background_down="",
+            background_color=(0.025, 0.13, 0.2, 0.94),
+            color=(0.62, 0.93, 1, 1), font_size="12sp",
+            halign="center", valign="middle",
+        )
+        button.bind(on_release=lambda *_: callback())
+        return button
+
+    def _show_view(self, name):
+        if not hasattr(self, "view_host"):
+            return
+        self.current_view = name
+        self.view_host.clear_widgets()
+        builders = {
+            "home": self._build_home_view,
+            "commands": self._build_commands_view,
+            "chat": self._build_chat_view,
+            "system": self._build_system_view,
+        }
+        if name == "home" and self.reactor_core.parent is not None:
+            self.reactor_core.parent.remove_widget(self.reactor_core)
+        view = builders.get(name, self._build_home_view)()
+        view.opacity = 0.75
+        self.view_host.add_widget(view)
+        Animation(opacity=1, d=0.22, t="out_quad").start(view)
+
+    def _build_home_view(self):
+        body = BoxLayout(orientation="vertical", spacing=dp(10), padding=(dp(1), dp(1)))
+        hero = HoloPanel(
+            orientation="vertical", padding=(dp(12), dp(10)), spacing=dp(1),
+            size_hint_y=None, height=dp(315),
+        )
+        hero.add_widget(self.reactor_core)
+        hero.add_widget(Label(
+            text="[b][color=9deeff]J.A.R.V.I.S.[/color][/b]  [color=3abfe7]// MOBILE CORE[/color]",
+            markup=True, size_hint_y=None, height=dp(26), font_size="13sp",
+        ))
+        hero.add_widget(Label(
+            text="SISTEMA LOCAL  •  PRONTO PARA COMANDO",
+            size_hint_y=None, height=dp(20), font_size="9sp", color=(0.45, 0.76, 0.86, 1),
+        ))
+        body.add_widget(hero)
+        body.add_widget(Label(
+            text="[b]PAINEL HOLOGR\u00c1FICO[/b]   [color=39718b]// SELECIONE UM M\u00d3DULO[/color]",
+            markup=True, size_hint_y=None, height=dp(24), font_size="10sp",
+            color=(0.55, 0.86, 0.96, 1), halign="left",
+        ))
+        modules = GridLayout(
+            cols=2, spacing=dp(8), size_hint_y=None, height=dp(208),
+            row_default_height=dp(100), row_force_default=True,
+        )
+        options = (
+            ("COMANDOS", "A\u00e7\u00f5es do n\u00facleo", lambda: self._show_view("commands")),
+            ("CONVERSA", "Voz e mensagens", lambda: self._show_view("chat")),
+            ("LINK COM PC", "Parear com Windows", self._open_desktop_settings),
+            ("GEMINI ONLINE", "Configurar IA", self._open_online_settings),
+        )
+        for title, subtitle, action in options:
+            modules.add_widget(self._holo_button(title, subtitle, action, height=dp(96)))
+        body.add_widget(modules)
+        body.add_widget(HoloPanel(
+            orientation="vertical", padding=(dp(12), dp(7)), spacing=dp(2),
+            size_hint_y=None, height=dp(68),
+        ))
+        system_card = body.children[0]
+        system_card.add_widget(Label(
+            text="[color=56d9ff]STATUS[/color]  LOCAL ATIVO   /   PC " + ("ONLINE" if self.desktop_link else "OFFLINE") + "   /   GEMINI " + ("PRONTO" if self.online_assistant else "N\u00c3O CONFIGURADO"),
+            markup=True, size_hint_y=None, height=dp(24), font_size="9sp", halign="left",
+        ))
+        return self._scroll_page(body)
+
+    def _build_commands_view(self):
+        body = BoxLayout(orientation="vertical", spacing=dp(10), padding=(dp(1), dp(4)))
+        body.add_widget(Label(
+            text="[b]CENTRAL DE COMANDO[/b]\n[color=5590a7]A\u00e7\u00f5es executadas localmente no celular[/color]",
+            markup=True, size_hint_y=None, height=dp(58), font_size="14sp", halign="left",
+        ))
+        grid = GridLayout(
+            cols=2, spacing=dp(9), size_hint_y=None, height=dp(209),
+            row_default_height=dp(100), row_force_default=True,
+        )
+        subtitles = {
+            "HORA": "Rel\u00f3gio local",
+            "DATA": "Calend\u00e1rio atual",
+            "TAREFAS": "Lista pessoal",
+            "LEMBRETES": "Alarmes e avisos",
+            "BATERIA": "Estado do aparelho",
+            "NOVA NOTA": "Salvar na mem\u00f3ria",
+        }
+        for title, command in self.quick_commands:
+            grid.add_widget(self._holo_button(title, subtitles.get(title, "N\u00facleo local"), lambda value=command: self._quick_command(value), height=dp(100)))
+        body.add_widget(grid)
+        body.add_widget(HoloPanel(
+            orientation="vertical", padding=(dp(12), dp(10)), size_hint_y=None, height=dp(86),
+        ))
+        body.children[0].add_widget(Label(
+            text="Digite tamb\u00e9m um comando natural na tela CONVERSA.\nComandos do Windows exigem o PC pareado e ligado.",
+            size_hint_y=None, height=dp(58), font_size="11sp", color=(0.54, 0.75, 0.84, 1),
+        ))
+        return self._scroll_page(body)
+
+    def _build_chat_view(self):
+        page = BoxLayout(orientation="vertical", spacing=dp(7), padding=(dp(1), dp(2)))
+        page.add_widget(Label(
+            text="[b]INTERFACE DE VOZ E CONVERSA[/b]   [color=39718b]// N\u00daCLEO ATIVO[/color]",
+            markup=True, size_hint_y=None, height=dp(28), font_size="10sp", halign="left",
+        ))
+        history = ScrollView(size_hint=(1, 1), do_scroll_x=False, bar_width=dp(3), scroll_type=["bars", "content"])
+        transcript = HoloPanel(orientation="vertical", padding=(dp(12), dp(10)), size_hint_y=None)
+        transcript.add_widget(self.feed)
+        transcript.bind(minimum_height=transcript.setter("height"))
+        history.add_widget(transcript)
+        page.add_widget(history)
+        composer = BoxLayout(size_hint_y=None, height=dp(52), spacing=dp(7))
+        composer.add_widget(self.entry)
+        send = self._holo_button("ENVIAR", "", self._send, height=dp(50))
+        send.size_hint_x = None
+        send.width = dp(82)
+        composer.add_widget(send)
+        page.add_widget(composer)
+        voice_row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(7))
+        voice_row.add_widget(self._holo_button("◉   FALAR COM JARVIS", "Reconhecimento de voz", self.voice.listen, height=dp(46)))
+        voice_row.add_widget(self._holo_button("GEMINI", "IA online", self._open_online_settings, height=dp(46)))
+        page.add_widget(voice_row)
+        return page
+
+    def _build_system_view(self):
+        body = BoxLayout(orientation="vertical", spacing=dp(10), padding=(dp(1), dp(4)))
+        body.add_widget(Label(
+            text="[b]SISTEMA E CONEX\u00d5ES[/b]\n[color=5590a7]Gerencie os m\u00f3dulos do JARVIS[/color]",
+            markup=True, size_hint_y=None, height=dp(58), font_size="14sp", halign="left",
+        ))
+        body.add_widget(self._holo_button("PC  /  " + ("CONECTADO" if self.desktop_link else "OFFLINE"), "Parear, consultar ou encerrar conex\u00e3o", self._open_desktop_settings, height=dp(108)))
+        body.add_widget(self._holo_button("GEMINI  /  " + ("ATIVO" if self.online_assistant else "CONFIGURAR"), "Chave guardada somente durante esta sess\u00e3o", self._open_online_settings, height=dp(108)))
+        body.add_widget(HoloPanel(orientation="vertical", padding=(dp(12), dp(10)), size_hint_y=None, height=dp(122)))
+        body.children[0].add_widget(Label(
+            text="[color=47d4ff]MODO LOCAL[/color]\nData, hora, tarefas, notas e lembretes funcionam no aparelho.\n\n[color=47d4ff]MODO ONLINE[/color]\nA IA Gemini precisa de internet e de uma chave v\u00e1lida.",
+            markup=True, size_hint_y=None, height=dp(102), font_size="10sp", color=(0.65, 0.83, 0.89, 1),
+        ))
+        return self._scroll_page(body)
 
     def _quick_command(self, command):
         if command == "__new_note__":
+            self._show_view("chat")
             self.entry.text = "lembre que "
             self.entry.focus = True
             self._status("NOVA NOTA  /  DIGITE O CONTE\u00daDO")
             return
+        self._show_view("chat")
         self.entry.text = command
         self._send()
 
@@ -598,8 +727,10 @@ class JarvisMobileApp(App):
 
     def _scroll_history(self):
         # The feed remains scrollable as the conversation grows.
-        if self.feed.parent is not None:
-            self.feed.parent.scroll_y = 0
+        panel = self.feed.parent
+        scroll = panel.parent if panel is not None else None
+        if isinstance(scroll, ScrollView):
+            scroll.scroll_y = 0
 
     def on_stop(self):
         self.voice.close()

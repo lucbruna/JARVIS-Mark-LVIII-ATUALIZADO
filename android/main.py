@@ -350,10 +350,10 @@ class JarvisMobileApp(App):
         self.nav = BoxLayout(size_hint_y=None, height=dp(58), spacing=dp(6), padding=(dp(2), dp(2)))
         self.nav_buttons = {}
         for key, title, glyph in (
-            ("home", "INICIO", "⌂"),
-            ("commands", "COMANDOS", "◇"),
-            ("chat", "CONVERSA", "◉"),
-            ("system", "SISTEMA", "⚙"),
+            ("home", "INICIO", "01"),
+            ("commands", "COMANDOS", "02"),
+            ("chat", "CONVERSA", "03"),
+            ("system", "SISTEMA", "04"),
         ):
             tab = Button(
                 text=f"[size=19sp][color=48d9ff]{glyph}[/color][/size]\n[size=9sp]{title}[/size]",
@@ -549,7 +549,7 @@ class JarvisMobileApp(App):
         composer.add_widget(send)
         page.add_widget(composer)
         voice_row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(7))
-        voice_row.add_widget(self._holo_button("◉   FALAR COM JARVIS", "Reconhecimento de voz", self._start_listening, height=dp(46)))
+        voice_row.add_widget(self._holo_button("INICIAR VOZ", "Reconhecimento de voz em português", self._start_listening, height=dp(46)))
         voice_row.add_widget(self._holo_button("GEMINI", "IA online", self._open_online_settings, height=dp(46)))
         page.add_widget(voice_row)
         return page
@@ -767,23 +767,54 @@ class JarvisMobileApp(App):
         api_key.bind(focus=keep_key_visible)
 
         def activate_online(*_):
+            if activate.disabled:
+                return
             try:
                 assistant = OnlineAssistant(endpoint.text, model.text, api_key.text)
             except OnlineAssistantError as exc:
                 self._status(str(exc).upper())
                 return
-            previous_assistant = self.online_assistant
-            self.online_generation += 1
-            self.online_busy = False
-            if previous_assistant is not None:
-                previous_assistant.close()
-            self.online_assistant = assistant
-            self.online_endpoint = endpoint.text.strip()
-            self.online_model = model.text.strip()
-            api_key.text = ""
-            self.online_history.clear()
-            popup.dismiss()
-            self._status("IA ONLINE CONFIGURADA • CHAVE SOMENTE EM MEMÓRIA")
+
+            activate.disabled = True
+            activate.text = "TESTANDO..."
+            self._status("TESTANDO INTERNET E CHAVE GEMINI 2.5…")
+
+            def verify_connection():
+                error = None
+                try:
+                    assistant.ask("Responda somente: conexão confirmada.")
+                except OnlineAssistantError as exc:
+                    error = str(exc)
+                except Exception:
+                    error = "Falha inesperada ao validar a conexão Gemini."
+
+                def finish(_dt):
+                    activate.disabled = False
+                    activate.text = "CONECTAR"
+                    if error:
+                        assistant.close()
+                        self._status(error.upper())
+                        return
+                    previous_assistant = self.online_assistant
+                    self.online_generation += 1
+                    self.online_busy = False
+                    if previous_assistant is not None:
+                        previous_assistant.close()
+                    self.online_assistant = assistant
+                    self.online_endpoint = endpoint.text.strip()
+                    self.online_model = model.text.strip()
+                    api_key.text = ""
+                    self.online_history.clear()
+                    popup.dismiss()
+                    self._status("GEMINI 2.5 FLASH CONECTADO • CHAVE SOMENTE EM MEMÓRIA")
+
+                Clock.schedule_once(finish, 0)
+
+            threading.Thread(
+                target=verify_connection,
+                daemon=True,
+                name="jarvis-gemini-connectivity-test",
+            ).start()
 
         activate.bind(on_release=activate_online)
         popup.open()

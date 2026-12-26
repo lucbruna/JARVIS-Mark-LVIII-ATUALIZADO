@@ -1,6 +1,12 @@
 from __future__ import annotations
 
 import json
+import ssl
+
+try:
+    import certifi
+except ImportError:  # Desktop test environments may omit the Android-only bundle.
+    certifi = None
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -14,7 +20,7 @@ class OnlineAssistant:
     """OpenAI-compatible HTTPS client, defaulting to Gemini; key is memory-only."""
 
     DEFAULT_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-    DEFAULT_MODEL = "gemini-helium"
+    DEFAULT_MODEL = "gemini-2.5-flash"
     MAX_MESSAGE_CHARS = 6000
 
     def __init__(self, endpoint: str, model: str, api_key: str, timeout: float = 25.0):
@@ -80,7 +86,16 @@ class OnlineAssistant:
             method="POST",
         )
         try:
-            with urlopen(request, timeout=self.timeout) as response:
+            tls_context = (
+                ssl.create_default_context(cafile=certifi.where())
+                if certifi is not None
+                else ssl.create_default_context()
+            )
+            with urlopen(
+                request,
+                timeout=self.timeout,
+                context=tls_context,
+            ) as response:
                 payload = json.loads(response.read(1_000_000).decode("utf-8"))
         except HTTPError as exc:
             # Do not expose response bodies: providers may echo sensitive request data.

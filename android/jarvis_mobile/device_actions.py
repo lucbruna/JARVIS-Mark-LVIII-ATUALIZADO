@@ -92,7 +92,7 @@ class AndroidDeviceActions:
             try:
                 if adapter.launch_app(self.APP_ALIASES[requested]):
                     display_names = {"chrome": "Chrome", "navegador": "navegador", "camera": "câmera", "configuracoes": "configurações"}
-                return f"Abri {display_names.get(requested, requested)}."
+                    return f"Abri {display_names.get(requested, requested)}."
                 return f"Não encontrei {requested} instalado neste aparelho."
             except Exception:
                 return f"Não consegui abrir {requested} neste aparelho."

@@ -135,7 +135,7 @@ def test_online_assistant_defaults_to_gemini_openai_compatible_api():
     assert OnlineAssistant.DEFAULT_ENDPOINT == (
         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
     )
-    assert OnlineAssistant.DEFAULT_MODEL == "gemini-helium"
+    assert OnlineAssistant.DEFAULT_MODEL == "gemini-2.5-flash"
 
 
 def test_online_assistant_sends_compatible_request_and_returns_answer(monkeypatch):
@@ -151,7 +151,7 @@ def test_online_assistant_sends_compatible_request_and_returns_answer(monkeypatc
         def read(self, _limit):
             return b'{"choices":[{"message":{"content":"Ol\\u00e1! Como posso ajudar?"}}]}'
 
-    def fake_urlopen(request, timeout):
+    def fake_urlopen(request, timeout, **kwargs):
         captured["url"] = request.full_url
         captured["headers"] = request.headers
         captured["body"] = json.loads(request.data.decode("utf-8"))
@@ -176,7 +176,7 @@ def test_online_assistant_sends_compatible_request_and_returns_answer(monkeypatc
 def test_online_assistant_sanitizes_authentication_and_rate_limit_errors(monkeypatch):
     import jarvis_mobile.online as online_module
 
-    def unauthorized(_request, timeout):
+    def unauthorized(_request, timeout, **_kwargs):
         raise HTTPError("https://example.com", 401, "unauthorized", {}, None)
 
     monkeypatch.setattr(online_module, "urlopen", unauthorized)
@@ -296,13 +296,14 @@ def test_reminder_alarm_plan_handles_empty_list():
     assert build_reminder_alarm_plan([], now=datetime(2030, 1, 1, tzinfo=timezone.utc)) == ([], [])
 
 
-def test_desktop_link_requires_https_and_valid_pairing_pin():
+def test_desktop_link_accepts_local_http_and_validates_pairing_pin():
     from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
 
-    with pytest.raises(DesktopLinkError, match="HTTPS"):
-        DesktopLink("http://192.168.1.10:8000")
-    link = DesktopLink("https://192.168.1.10:8001", opener=lambda *_a, **_k: None,
+    with pytest.raises(DesktopLinkError, match="HTTP só é permitido"):
+        DesktopLink("http://example.com:8000")
+    link = DesktopLink("http://192.168.1.10:8000", opener=lambda *_a, **_k: None,
                        crypto=object())
+    assert link.base_url == "http://192.168.1.10:8000"
     with pytest.raises(DesktopLinkError, match="8 caracteres"):
         link.pair("1234")
 
@@ -402,3 +403,91 @@ def test_android_voice_pause_is_idempotent_and_close_stays_final():
     voice.resume()
     assert voice._closed is True
     assert voice._paused is True
+
+
+def test_android_device_actions_reports_missing_app_when_launch_fails():
+    from jarvis_mobile.device_actions import AndroidDeviceActions
+
+    class FakeAndroid:
+        def launch_app(self, _aliases):
+            return False
+
+    actions = AndroidDeviceActions(android=FakeAndroid())
+    assert actions.handle("abrir WhatsApp") == "Não encontrei whatsapp instalado neste aparelho."
+
+
+def test_desktop_link_pairs_and_sends_encrypted_command_over_local_http():
+    import json
+    from jarvis_mobile.desktop_link import DesktopLink
+
+    calls = []
+
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return None
+        def read(self, _limit):
+            return json.dumps(self.payload).encode("utf-8")
+
+    def opener(request, timeout):
+        body = json.loads(request.data.decode("utf-8"))
+        calls.append((request.full_url, dict(request.header_items()), body))
+        if request.full_url.endswith("/login"):
+            return Response({"ok": True, "token": "session-token"})
+        return Response({"ok": True})
+
+    class Crypto:
+        def encrypt(self, key, message):
+            assert key == "ABCDEFGH"
+            assert message == "abrir navegador"
+            return "encrypted-payload"
+
+    link = DesktopLink(
+        "http://192.168.1.10:8000", opener=opener, crypto=Crypto()
+    )
+    link.pair("abcdefgh")
+    link.send_command("abrir navegador")
+
+    assert calls[0][0] == "http://192.168.1.10:8000/login"
+    assert calls[0][2] == {"pin": "ABCDEFGH"}
+    assert calls[1][0] == "http://192.168.1.10:8000/api/command"
+    assert calls[1][2] == {"enc": "encrypted-payload"}
+    assert calls[1][1]["Authorization"] == "Bearer session-token"
+
+
+def test_natural_reminders_support_relative_and_absolute_times():
+    from datetime import datetime
+    from jarvis_mobile.engine import natural_reminder
+
+    now = datetime(2026, 12, 26, 14, 0, 0)
+    assert natural_reminder("me lembre de beber água em 10 minutos", now) == (
+        "lembrete 2026-12-26 14:10 beber água"
+    )
+    assert natural_reminder("me lembre de tomar remédio em meia hora", now) == (
+        "lembrete 2026-12-26 14:30 tomar remédio"
+    )
+    assert natural_reminder("me lembre de ligar amanhã às 9 da manhã", now) == (
+        "lembrete 2026-12-27 09:00 ligar"
+    )
+    assert natural_reminder("me lembre de jantar às 9 da noite", now) == (
+        "lembrete 2026-12-26 21:00 jantar"
+    )
+    assert natural_reminder("me lembre de acordar às 12 da noite", now) == (
+        "lembrete 2026-12-27 00:00 acordar"
+    )
+    assert natural_reminder("me lembre de almoçar às 12 da manhã", now) == (
+        "lembrete 2026-12-27 00:00 almoçar"
+    )
+
+
+def test_natural_reminder_rejects_invalid_times_and_unrelated_text():
+    from datetime import datetime
+    from jarvis_mobile.engine import natural_reminder
+
+    now = datetime(2026, 12, 26, 14, 0, 0)
+    assert natural_reminder("me lembre de algo às 25:90", now) is None
+    assert natural_reminder("me lembre de algo em 0 minutos", now) is None
+    assert natural_reminder("qual é a previsão do tempo?", now) is None

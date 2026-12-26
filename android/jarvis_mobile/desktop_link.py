@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import ipaddress
 import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
@@ -59,11 +60,24 @@ class DesktopLink:
     def __init__(self, base_url: str, *, opener=None, crypto=None, timeout: float = 8.0):
         self.base_url = (base_url or "").strip().rstrip("/")
         parsed = urlparse(self.base_url)
-        if (parsed.scheme != "https" or not parsed.hostname or parsed.username
-                or parsed.password or parsed.query or parsed.fragment):
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username or parsed.password or parsed.query or parsed.fragment):
             raise DesktopLinkError(
-                "A conexão com o PC exige HTTPS válido; HTTP não é aceito."
+                "Informe o endereço completo exibido em Remote Control no Jarvis do PC."
             )
+        if parsed.scheme == "http":
+            # The desktop dashboard defaults to HTTP on a private LAN (port 8000).
+            # Never send a pairing PIN to a public host over cleartext HTTP.
+            host = parsed.hostname.rstrip(".").casefold()
+            try:
+                address = ipaddress.ip_address(host)
+                local_host = address.is_private or address.is_loopback or address.is_link_local
+            except ValueError:
+                local_host = host == "localhost" or host.endswith(".local")
+            if not local_host:
+                raise DesktopLinkError(
+                    "HTTP só é permitido para endereços locais da rede. Use HTTPS para hosts públicos."
+                )
         if parsed.path not in ("", "/"):
             raise DesktopLinkError("Informe somente o endereço base do Jarvis no PC.")
         self.opener = opener or urlopen

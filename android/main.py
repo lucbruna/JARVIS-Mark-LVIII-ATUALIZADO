@@ -5,12 +5,13 @@ import threading
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
-from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
+from kivy.graphics import Color, Ellipse, Line, Mesh, Rectangle
 from kivy.animation import Animation
 from kivy.metrics import dp
 from kivy.core.window import Window
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
+from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
@@ -25,15 +26,32 @@ from jarvis_mobile.online import OnlineAssistant, OnlineAssistantError
 from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
 
 
-class ReactorCore(Widget):
-    """Lightweight animated HUD core drawn with Kivy primitives (no GPU assets)."""
+class SpatialField(Widget):
+    """Perspective light field with synchronized ribbons, contours, and motes."""
+
+    STATES = {
+        "idle": ("PRONTO", (0.16, 0.72, 1.0), 0.42),
+        "listening": ("OUVINDO", (0.26, 1.0, 0.82), 1.35),
+        "thinking": ("PENSANDO", (0.63, 0.46, 1.0), 2.1),
+        "speaking": ("FALANDO", (0.18, 0.9, 1.0), 1.65),
+        "executing": ("EXECUTANDO", (1.0, 0.62, 0.24), 1.75),
+        "alert": ("ALERTA", (1.0, 0.24, 0.32), 1.05),
+    }
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.phase = 0.0
+        self.state = "idle"
+        self.parallax_x = 0.0
+        self.parallax_y = 0.0
+        self._parallax_target = (0.0, 0.0)
         self._animation_event = None
         self.bind(pos=self.redraw, size=self.redraw)
         self.resume_animation()
+
+    def set_state(self, state):
+        self.state = state if state in self.STATES else "idle"
+        self.redraw()
 
     def pause_animation(self):
         if self._animation_event is not None:
@@ -45,70 +63,143 @@ class ReactorCore(Widget):
             self._animation_event = Clock.schedule_interval(self._tick, 1 / 30)
 
     def _tick(self, dt):
-        self.phase = (self.phase + dt * 42.0) % 360.0
+        _label, _color, speed = self.STATES[self.state]
+        self.phase = (self.phase + dt * speed * 2.5) % (2 * math.pi)
+        self.parallax_x += (self._parallax_target[0] - self.parallax_x) * min(1.0, dt * 5.0)
+        self.parallax_y += (self._parallax_target[1] - self.parallax_y) * min(1.0, dt * 5.0)
         self.redraw()
 
     def redraw(self, *_):
         self.canvas.clear()
+        if self.width <= 1 or self.height <= 1:
+            return
         cx, cy = self.center
-        radius = min(self.width, self.height) * 0.37
-        pulse = 1.0 + 0.035 * math.sin(math.radians(self.phase * 2.0))
+        width, height = self.width, self.height
+        rgb = self.STATES[self.state][1]
+        pulse = 0.78 + 0.22 * (0.5 + 0.5 * math.sin(self.phase * 1.3))
+        px, py = self.parallax_x * width * 0.025, self.parallax_y * height * 0.025
         with self.canvas:
-            Color(0.04, 0.62, 0.92, 0.08)
-            Ellipse(pos=(cx - radius * 1.35, cy - radius * 1.35),
-                    size=(radius * 2.7, radius * 2.7))
-            Color(0.08, 0.72, 1.0, 0.72)
-            Line(circle=(cx, cy, radius * 1.18, self.phase, self.phase + 235), width=1.15)
-            Color(0.18, 0.9, 1.0, 0.5)
-            Line(circle=(cx, cy, radius * 0.96, -self.phase * 0.7,
-                         270 - self.phase * 0.7), width=1.0)
-            Color(0.08, 0.55, 0.9, 0.75)
-            Line(circle=(cx, cy, radius * 0.72), width=1.0)
-            for index in range(12):
-                angle = math.radians(self.phase + index * 30)
-                inner = radius * 0.82
-                outer = radius * (0.91 if index % 3 == 0 else 0.87)
-                Line(points=[
-                    cx + math.cos(angle) * inner, cy + math.sin(angle) * inner,
-                    cx + math.cos(angle) * outer, cy + math.sin(angle) * outer,
-                ], width=1.1)
-            Color(0.12, 0.72, 1.0, 0.22)
-            Ellipse(pos=(cx - radius * 0.53 * pulse, cy - radius * 0.53 * pulse),
-                    size=(radius * 1.06 * pulse, radius * 1.06 * pulse))
-            Color(0.22, 0.88, 1.0, 0.95)
-            Ellipse(pos=(cx - radius * 0.34, cy - radius * 0.34),
-                    size=(radius * 0.68, radius * 0.68))
-            Color(0.02, 0.12, 0.22, 1)
-            Ellipse(pos=(cx - radius * 0.27, cy - radius * 0.27),
-                    size=(radius * 0.54, radius * 0.54))
-            Color(0.42, 0.94, 1.0, 0.95)
-            Line(circle=(cx, cy, radius * 0.2), width=1.1)
+            # A broad, soft light plane anchors the depth without a circular core.
+            Color(rgb[0], rgb[1], rgb[2], 0.035 * pulse)
+            Ellipse(pos=(cx - width * 0.43 + px, cy - height * 0.34 + py),
+                    size=(width * 0.86, height * 0.68))
+
+            horizon = cy - height * 0.16 + py
+            floor = self.y + height * 0.10
+            # Receding rails and curved topographic slices establish perspective.
+            Color(rgb[0], rgb[1], rgb[2], 0.16)
+            for index in range(11):
+                near_x = self.x + width * index / 10
+                vanishing_x = cx + px + (near_x - cx) * 0.12
+                Line(points=[vanishing_x, horizon, near_x + px, floor], width=0.75)
+            for layer in range(8):
+                depth = layer / 7.0
+                points = []
+                for step in range(33):
+                    u = step / 32.0
+                    x = self.x + width * (0.06 + 0.88 * u) + px * (0.25 + depth)
+                    wave = math.sin(u * 8.0 + self.phase * 0.42 + layer * 0.55)
+                    y = horizon - height * (0.025 + depth * 0.26) + wave * height * (0.009 + depth * 0.026) + py * depth
+                    points.extend((x, y))
+                Color(rgb[0], rgb[1], rgb[2], 0.13 + depth * 0.18)
+                Line(points=points, width=0.7 + depth * 0.35)
+
+            # Four flowing ribbons weave at different depths and phases.
+            for band in range(5):
+                points = []
+                depth = 0.55 + band * 0.09
+                for step in range(49):
+                    u = step / 48.0
+                    x = cx + px * depth + math.sin(u * 5.6 + self.phase * 0.63 + band * 1.14) * width * 0.28 * depth
+                    x += (u - 0.5) * width * 0.12
+                    y = cy + py * depth + (u - 0.5) * height * 0.34
+                    y += math.sin(u * 9.0 - self.phase * 0.48 + band * 0.82) * height * 0.075 * depth
+                    points.extend((x, y))
+                Color(rgb[0], rgb[1], rgb[2], 0.055 * pulse)
+                Line(points=points, width=dp(7.0), cap="round", joint="round")
+                Color(rgb[0], rgb[1], rgb[2], 0.32 + 0.28 * pulse)
+                Line(points=points, width=dp(1.0 + band * 0.12), cap="round", joint="round")
+
+            # Drifting points move at different apparent depths for parallax.
+            for index in range(23):
+                seed = index * 2.399963
+                depth = 0.35 + (index % 7) * 0.105
+                x = cx + px * depth + math.sin(seed + self.phase * (0.16 + depth * 0.08)) * width * 0.39 * depth
+                y = cy + py * depth + math.cos(seed * 1.7 + self.phase * 0.19) * height * 0.33 * depth
+                radius = dp(0.8 + (index % 3) * 0.35) * (0.65 + depth)
+                alpha = 0.28 + 0.42 * (0.5 + 0.5 * math.sin(self.phase + seed))
+                Color(rgb[0], rgb[1], rgb[2], alpha)
+                Ellipse(pos=(x - radius, y - radius), size=(radius * 2, radius * 2))
+
+            # Fine perspective horizon and moving light horizon.
+            Color(rgb[0], rgb[1], rgb[2], 0.42)
+            Line(points=[self.x + width * 0.12 + px, horizon, cx + px, horizon + height * 0.012,
+                         self.right - width * 0.12 + px, horizon], width=0.9)
+
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos):
+            self._parallax_target = (
+                max(-1.0, min(1.0, (touch.x - self.center_x) / max(1.0, self.width * 0.5))),
+                max(-1.0, min(1.0, (touch.y - self.center_y) / max(1.0, self.height * 0.5))),
+            )
+        return super().on_touch_down(touch)
+
+    def on_touch_up(self, touch):
+        if self.collide_point(*touch.pos):
+            self._parallax_target = (0.0, 0.0)
+        return super().on_touch_up(touch)
 
 
 class HoloPanel(BoxLayout):
-    """Layered translucent panel with a luminous edge for the mobile HUD."""
+    """Architectural glass surface with chamfered corners and inner light."""
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self._surface = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(16)])
-        self._edge = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(16)), width=1.1)
-        self._highlight = Line(points=[], width=1.0)
+        cut = min(dp(18), self.width * 0.08, self.height * 0.18)
+        initial = [
+            (self.x + cut, self.y), (self.right - cut, self.y),
+            (self.right, self.y + cut), (self.right, self.top - cut),
+            (self.right - cut, self.top), (self.x + cut, self.top),
+            (self.x, self.top - cut), (self.x, self.y + cut),
+        ]
         with self.canvas.before:
             Color(0.025, 0.11, 0.18, 0.76)
-            self.canvas.before.add(self._surface)
+            self._surface = Mesh(
+                vertices=[value for x, y in initial for value in (x, y, 0.0, 0.0)],
+                indices=list(range(8)), mode="triangle_fan",
+            )
         with self.canvas.after:
             Color(0.15, 0.72, 0.96, 0.55)
-            self.canvas.after.add(self._edge)
+            self._edge = Line(points=[], close=True, width=1.1)
             Color(0.45, 0.9, 1.0, 0.55)
-            self.canvas.after.add(self._highlight)
+            self._highlight = Line(points=[], width=1.0)
+            Color(0.12, 0.54, 0.78, 0.28)
+            self._inner_edge = Line(points=[], close=True, width=0.7)
         self.bind(pos=self._sync_shape, size=self._sync_shape)
 
     def _sync_shape(self, *_):
-        self._surface.pos = self.pos
-        self._surface.size = self.size
-        self._edge.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(16))
-        inset = dp(14)
-        self._highlight.points = [self.x + inset, self.top - dp(1), self.right - inset, self.top - dp(1)]
+        cut = min(dp(18), self.width * 0.08, self.height * 0.18)
+        corners = [
+            (self.x + cut, self.y), (self.right - cut, self.y),
+            (self.right, self.y + cut), (self.right, self.top - cut),
+            (self.right - cut, self.top), (self.x + cut, self.top),
+            (self.x, self.top - cut), (self.x, self.y + cut),
+        ]
+        self._surface.vertices = [value for x, y in corners for value in (x, y, 0.0, 0.0)]
+        self._edge.points = [value for point in corners for value in point]
+        inset = min(dp(7), self.width * 0.04, self.height * 0.08)
+        inner = [
+            (self.x + cut + inset, self.y + inset),
+            (self.right - cut - inset, self.y + inset),
+            (self.right - inset, self.y + cut + inset),
+            (self.right - inset, self.top - cut - inset),
+            (self.right - cut - inset, self.top - inset),
+            (self.x + cut + inset, self.top - inset),
+            (self.x + inset, self.top - cut - inset),
+            (self.x + inset, self.y + cut + inset),
+        ]
+        self._inner_edge.points = [value for point in inner for value in point]
+        self._highlight.points = [self.x + cut + inset, self.top - inset, self.right - cut - inset, self.top - inset]
 
 
 class JarvisMobileApp(App):
@@ -127,6 +218,8 @@ class JarvisMobileApp(App):
         self.desktop_link = None
         self.desktop_url = ""
         self.desktop_busy = False
+        self.visual_state = "idle"
+        self._speech_return_event = None
         self.reminder_scheduler = None
         self.voice = AndroidVoice(
             on_text=lambda value: Clock.schedule_once(lambda _dt: self._on_voice(value), 0),
@@ -171,7 +264,21 @@ class JarvisMobileApp(App):
             )
         )
 
-        self.reactor_core = ReactorCore(size_hint_y=None, height=dp(205))
+        self.spatial_field = SpatialField(size_hint_y=None, height=dp(108))
+        self.presence_label = Label(
+            text="[b]PRONTO[/b]  //  JARVIS MOBILE", markup=True,
+            size_hint_y=None, height=dp(20), font_size="9sp",
+            color=SpatialField.STATES["idle"][1], halign="left",
+        )
+        presence = HoloPanel(
+            orientation="vertical", padding=(dp(8), dp(6)), spacing=dp(1),
+            size_hint_y=None, height=dp(140),
+        )
+        presence.add_widget(self.spatial_field)
+        presence.add_widget(self.presence_label)
+        self.presence_panel = presence
+        root.add_widget(presence)
+
         self.quick_commands = (
             ("HORA", "que horas s\u00e3o"),
             ("DATA", "que dia \u00e9 hoje"),
@@ -180,6 +287,7 @@ class JarvisMobileApp(App):
             ("BATERIA", "n\u00edvel da bateria"),
             ("NOVA NOTA", "__new_note__"),
         )
+        self.command_category = "ESSENCIAIS"
         self.feed = Label(
             text="[b][color=42d9ff]JARVIS[/color][/b]" + chr(10) + "N\u00facleo m\u00f3vel ativo. Selecione uma tela ou inicie um comando.",
             markup=True, halign="left", valign="top", size_hint_y=None,
@@ -199,10 +307,12 @@ class JarvisMobileApp(App):
             cursor_color=(0.2, 0.85, 1, 1), padding=(dp(11), dp(12)),
         )
         self.entry.bind(on_text_validate=lambda *_: self._send())
+        self.entry.bind(focus=self._on_entry_focus)
 
-        self.view_host = BoxLayout(orientation="vertical", spacing=dp(8))
+        self.view_host = FloatLayout()
         root.add_widget(self.view_host)
         self.nav = BoxLayout(size_hint_y=None, height=dp(58), spacing=dp(6), padding=(dp(2), dp(2)))
+        self.nav_buttons = {}
         for key, title, glyph in (
             ("home", "INICIO", "⌂"),
             ("commands", "COMANDOS", "◇"),
@@ -217,6 +327,7 @@ class JarvisMobileApp(App):
             )
             tab.bind(on_release=lambda _button, view=key: self._show_view(view))
             self.nav.add_widget(tab)
+            self.nav_buttons[key] = tab
         root.add_widget(self.nav)
         self._show_view("home")
         return root
@@ -243,6 +354,7 @@ class JarvisMobileApp(App):
     def _show_view(self, name):
         if not hasattr(self, "view_host"):
             return
+        previous = getattr(self, "current_view", None)
         self.current_view = name
         # These widgets are reused between screens, so detach them from the
         # previous page before clearing that page's container.
@@ -257,32 +369,25 @@ class JarvisMobileApp(App):
             "chat": self._build_chat_view,
             "system": self._build_system_view,
         }
-        if name == "home" and self.reactor_core.parent is not None:
-            self.reactor_core.parent.remove_widget(self.reactor_core)
         view = builders.get(name, self._build_home_view)()
+        for key, tab in self.nav_buttons.items():
+            tab.background_color = (
+                (0.035, 0.20, 0.29, 0.96) if key == name
+                else (0.022, 0.075, 0.12, 0.9)
+            )
         view.opacity = 0.75
         self.view_host.add_widget(view)
-        Animation(opacity=1, d=0.22, t="out_quad").start(view)
+        order = {"home": 0, "commands": 1, "chat": 2, "system": 3}
+        direction = 1 if previous is None or order.get(name, 0) >= order.get(previous, 0) else -1
+        view.x = self.view_host.x + direction * dp(18)
+        view.y = self.view_host.y
+        Animation(x=self.view_host.x, y=self.view_host.y, opacity=1, d=0.28, t="out_cubic").start(view)
 
     def _build_home_view(self):
-        body = BoxLayout(orientation="vertical", spacing=dp(10), padding=(dp(1), dp(1)))
-        hero = HoloPanel(
-            orientation="vertical", padding=(dp(12), dp(10)), spacing=dp(1),
-            size_hint_y=None, height=dp(315),
-        )
-        hero.add_widget(self.reactor_core)
-        hero.add_widget(Label(
-            text="[b][color=9deeff]J.A.R.V.I.S.[/color][/b]  [color=3abfe7]// MOBILE CORE[/color]",
-            markup=True, size_hint_y=None, height=dp(26), font_size="13sp",
-        ))
-        hero.add_widget(Label(
-            text="SISTEMA LOCAL  •  PRONTO PARA COMANDO",
-            size_hint_y=None, height=dp(20), font_size="9sp", color=(0.45, 0.76, 0.86, 1),
-        ))
-        body.add_widget(hero)
+        body = BoxLayout(orientation="vertical", spacing=dp(10), padding=(dp(1), dp(5)))
         body.add_widget(Label(
-            text="[b]PAINEL HOLOGR\u00c1FICO[/b]   [color=39718b]// SELECIONE UM M\u00d3DULO[/color]",
-            markup=True, size_hint_y=None, height=dp(24), font_size="10sp",
+            text="[b]M\u00d3DULOS CONTEXTUAIS[/b]   [color=39718b]// PRONTOS PARA USO[/color]",
+            markup=True, size_hint_y=None, height=dp(28), font_size="10sp",
             color=(0.55, 0.86, 0.96, 1), halign="left",
         ))
         modules = GridLayout(
@@ -298,46 +403,78 @@ class JarvisMobileApp(App):
         for title, subtitle, action in options:
             modules.add_widget(self._holo_button(title, subtitle, action, height=dp(96)))
         body.add_widget(modules)
-        body.add_widget(HoloPanel(
+        status_card = HoloPanel(
             orientation="vertical", padding=(dp(12), dp(7)), spacing=dp(2),
-            size_hint_y=None, height=dp(68),
+            size_hint_y=None, height=dp(76),
+        )
+        status_card.add_widget(Label(
+            text="[color=56d9ff]LINKS[/color]   PC " + ("ONLINE" if self.desktop_link else "OFFLINE") + "   /   GEMINI " + ("PRONTO" if self.online_assistant else "DESLIGADO"),
+            markup=True, size_hint_y=None, height=dp(27), font_size="9sp", halign="left",
         ))
-        system_card = body.children[0]
-        system_card.add_widget(Label(
-            text="[color=56d9ff]STATUS[/color]  LOCAL ATIVO   /   PC " + ("ONLINE" if self.desktop_link else "OFFLINE") + "   /   GEMINI " + ("PRONTO" if self.online_assistant else "N\u00c3O CONFIGURADO"),
-            markup=True, size_hint_y=None, height=dp(24), font_size="9sp", halign="left",
-        ))
+        body.add_widget(status_card)
         return self._scroll_page(body)
-
     def _build_commands_view(self):
-        body = BoxLayout(orientation="vertical", spacing=dp(10), padding=(dp(1), dp(4)))
+        body = BoxLayout(orientation="vertical", spacing=dp(9), padding=(dp(1), dp(4)))
         body.add_widget(Label(
-            text="[b]CENTRAL DE COMANDO[/b]\n[color=5590a7]A\u00e7\u00f5es executadas localmente no celular[/color]",
-            markup=True, size_hint_y=None, height=dp(58), font_size="14sp", halign="left",
+            text="[b]CENTRAL DE COMANDO[/b]\n[color=5590a7]Escolha o m\u00f3dulo para revelar suas a\u00e7\u00f5es[/color]",
+            markup=True, size_hint_y=None, height=dp(56), font_size="13sp", halign="left",
         ))
-        grid = GridLayout(
-            cols=2, spacing=dp(9), size_hint_y=None, height=dp(318),
+        self.command_sets = {
+            "ESSENCIAIS": (
+                ("HORA", "Relógio local", lambda: self._quick_command("que horas são")),
+                ("DATA", "Calendário atual", lambda: self._quick_command("que dia é hoje")),
+                ("BATERIA", "Estado do aparelho", lambda: self._quick_command("nível da bateria")),
+            ),
+            "ORGANIZAÇÃO": (
+                ("TAREFAS", "Lista pessoal", lambda: self._quick_command("listar tarefas")),
+                ("LEMBRETES", "Avisos do aparelho", lambda: self._quick_command("listar lembretes")),
+                ("NOVA NOTA", "Salvar na memória", lambda: self._quick_command("__new_note__")),
+            ),
+            "CONEXÕES": (
+                ("PC", "Parear com Windows", self._open_desktop_settings),
+                ("GEMINI", "Configurar IA online", self._open_online_settings),
+                ("CONVERSA", "Voz e mensagens", lambda: self._show_view("chat")),
+            ),
+        }
+        filters = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(6))
+        self.command_tabs = {}
+        for category in self.command_sets:
+            tab = Button(
+                text=category, background_normal="", background_down="",
+                background_color=(0.035, 0.20, 0.29, 0.96) if category == self.command_category else (0.022, 0.075, 0.12, 0.9),
+                color=(0.62, 0.93, 1, 1), font_size="9sp",
+            )
+            tab.bind(on_release=lambda _button, selected=category: self._select_command_category(selected))
+            filters.add_widget(tab)
+            self.command_tabs[category] = tab
+        body.add_widget(filters)
+        self.command_grid = GridLayout(
+            cols=2, spacing=dp(9), size_hint_y=None, height=dp(209),
             row_default_height=dp(100), row_force_default=True,
         )
-        subtitles = {
-            "HORA": "Rel\u00f3gio local",
-            "DATA": "Calend\u00e1rio atual",
-            "TAREFAS": "Lista pessoal",
-            "LEMBRETES": "Alarmes e avisos",
-            "BATERIA": "Estado do aparelho",
-            "NOVA NOTA": "Salvar na mem\u00f3ria",
-        }
-        for title, command in self.quick_commands:
-            grid.add_widget(self._holo_button(title, subtitles.get(title, "N\u00facleo local"), lambda value=command: self._quick_command(value), height=dp(100)))
-        body.add_widget(grid)
+        body.add_widget(self.command_grid)
+        self._render_command_cards()
         body.add_widget(HoloPanel(
             orientation="vertical", padding=(dp(12), dp(10)), size_hint_y=None, height=dp(86),
         ))
         body.children[0].add_widget(Label(
-            text="Digite tamb\u00e9m um comando natural na tela CONVERSA.\nComandos do Windows exigem o PC pareado e ligado.",
-            size_hint_y=None, height=dp(58), font_size="11sp", color=(0.54, 0.75, 0.84, 1),
+            text="Comandos do Windows usam o link HTTPS com o PC.\nConversa aceita texto e reconhecimento de voz.",
+            size_hint_y=None, height=dp(58), font_size="10sp", color=(0.54, 0.75, 0.84, 1),
         ))
         return self._scroll_page(body)
+
+    def _select_command_category(self, category):
+        if category not in self.command_sets:
+            return
+        self.command_category = category
+        for name, tab in self.command_tabs.items():
+            tab.background_color = (0.035, 0.20, 0.29, 0.96) if name == category else (0.022, 0.075, 0.12, 0.9)
+        self._render_command_cards()
+
+    def _render_command_cards(self):
+        self.command_grid.clear_widgets()
+        for title, subtitle, action in self.command_sets[self.command_category]:
+            self.command_grid.add_widget(self._holo_button(title, subtitle, action, height=dp(100)))
 
     def _build_chat_view(self):
         page = BoxLayout(orientation="vertical", spacing=dp(7), padding=(dp(1), dp(2)))
@@ -359,7 +496,7 @@ class JarvisMobileApp(App):
         composer.add_widget(send)
         page.add_widget(composer)
         voice_row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(7))
-        voice_row.add_widget(self._holo_button("◉   FALAR COM JARVIS", "Reconhecimento de voz", self.voice.listen, height=dp(46)))
+        voice_row.add_widget(self._holo_button("◉   FALAR COM JARVIS", "Reconhecimento de voz", self._start_listening, height=dp(46)))
         voice_row.add_widget(self._holo_button("GEMINI", "IA online", self._open_online_settings, height=dp(46)))
         page.add_widget(voice_row)
         return page
@@ -398,13 +535,13 @@ class JarvisMobileApp(App):
         # Voice capture and speech output are foreground-only; never keep the
         # microphone open after the user leaves the Jarvis screen.
         self.voice.pause()
-        self.reactor_core.pause_animation()
+        self.spatial_field.pause_animation()
         return True
 
     def on_resume(self):
         # Recreate the recognizer lazily on the next explicit VOZ tap.
         self.voice.resume()
-        self.reactor_core.resume_animation()
+        self.spatial_field.resume_animation()
         self._status("NÚCLEO LOCAL RETOMADO")
 
     def _sync_bg(self, widget, _value):
@@ -416,6 +553,16 @@ class JarvisMobileApp(App):
         message = str(value or "SISTEMA PRONTO")
         self.status.text = "\u25cf " + message
         normalized = message.upper()
+        if any(term in normalized for term in ("OUVINDO", "CAPTANDO SUA VOZ", "INICIANDO MICROFONE")):
+            self._set_visual_state("listening")
+        elif any(term in normalized for term in ("CONSULTANDO", "PROCESSANDO VOZ")):
+            self._set_visual_state("thinking")
+        elif any(term in normalized for term in ("ENVIANDO", "PAREANDO", "EXECUTANDO")):
+            self._set_visual_state("executing")
+        elif any(term in normalized for term in ("INDISPONÍVEL", "FALHA", "ERRO", "NÃO ENTENDI", "PERMISSÃO", "NEGADA", "VAZIA")):
+            self._set_visual_state("alert")
+        elif any(term in normalized for term in ("PRONTO", "CONECTADO", "DESCONECTADO", "RETOMADO", "COMANDO ACEITO", "CONFIGURADA")):
+            self._set_visual_state("idle")
         if hasattr(self, "pc_button"):
             if "PC CONECTADO" in normalized or "CANAL HTTPS ATIVO" in normalized:
                 self.pc_button.text = "PC  /  ONLINE"
@@ -424,9 +571,48 @@ class JarvisMobileApp(App):
                 self.pc_button.text = "PC  /  OFFLINE"
                 self.pc_button.color = (0.35, 0.82, 0.95, 1)
 
+    def _set_visual_state(self, state):
+        if state not in SpatialField.STATES:
+            state = "idle"
+        if state != "speaking" and self._speech_return_event is not None:
+            self._speech_return_event.cancel()
+            self._speech_return_event = None
+        self.visual_state = state
+        self.spatial_field.set_state(state)
+        label, rgb, _speed = SpatialField.STATES[state]
+        self.presence_label.text = f"[b]{label}[/b]  //  JARVIS MOBILE"
+        self.presence_label.color = rgb
+        if state == "alert":
+            Clock.schedule_once(
+                lambda _dt: self._set_visual_state("idle") if self.visual_state == "alert" else None,
+                3.0,
+            )
+
+    def _speak_response(self, response):
+        self._set_visual_state("speaking")
+        self.voice.speak(response)
+        duration = max(1.8, min(12.0, len(str(response or "")) / 17.0))
+        self._speech_return_event = Clock.schedule_once(
+            lambda _dt: self._set_visual_state("idle") if self.visual_state == "speaking" else None,
+            duration,
+        )
+
     def _on_voice(self, value):
         self.entry.text = value
         self._send()
+
+    def _on_entry_focus(self, _entry, focused):
+        # Give the Android keyboard room without letting it cover the composer.
+        Animation(
+            height=0 if focused else dp(140), d=0.16, t="out_quad"
+        ).start(self.presence_panel)
+        Animation(
+            height=0 if focused else dp(58), d=0.16, t="out_quad"
+        ).start(self.nav)
+
+    def _start_listening(self):
+        self._set_visual_state("listening")
+        self.voice.listen()
 
     def _append_exchange(self, command, answer):
         self.feed.text += (
@@ -672,7 +858,7 @@ class JarvisMobileApp(App):
             self.online_history = self.online_history[-8:]
             self._status("IA ONLINE PRONTA")
         self._append_exchange(command, response)
-        self.voice.speak(response)
+        self._speak_response(response)
 
     def _ask_online(self, command):
         if self.online_busy:
@@ -717,6 +903,8 @@ class JarvisMobileApp(App):
         if not command:
             return
         self.entry.text = ""
+        self.entry.focus = False
+        self._set_visual_state("executing")
         lowered = command.casefold()
         if lowered.startswith("no pc ") or lowered.startswith("no computador "):
             desktop_command = command.split(" ", 2)[-1].strip()
@@ -729,7 +917,7 @@ class JarvisMobileApp(App):
             self._ask_online(command)
             return
         self._append_exchange(command, result.message)
-        self.voice.speak(result.message)
+        self._speak_response(result.message)
 
     def _scroll_history(self):
         # The feed remains scrollable as the conversation grows.

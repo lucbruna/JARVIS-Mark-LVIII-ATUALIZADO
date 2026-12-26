@@ -402,3 +402,14 @@ def test_android_voice_pause_is_idempotent_and_close_stays_final():
     voice.resume()
     assert voice._closed is True
     assert voice._paused is True
+
+
+def test_android_device_actions_reports_missing_app_when_launch_fails():
+    from jarvis_mobile.device_actions import AndroidDeviceActions
+
+    class FakeAndroid:
+        def launch_app(self, _aliases):
+            return False
+
+    actions = AndroidDeviceActions(android=FakeAndroid())
+    assert actions.handle("abrir WhatsApp") == "Não encontrei whatsapp instalado neste aparelho."

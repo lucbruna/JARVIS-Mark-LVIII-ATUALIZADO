@@ -60,8 +60,11 @@ def natural_reminder(command: str, now: datetime) -> str | None:
         period = (absolute.group(4) or "").casefold()
         if hour > 12 or minute > 59 or hour == 0:
             return None
-        if period in ("tarde", "noite") and hour < 12:
-            hour += 12
+        if period in ("tarde", "noite"):
+            if hour < 12:
+                hour += 12
+            elif hour == 12 and period == "noite":
+                hour = 0
         elif period in ("manhã", "manha") and hour == 12:
             hour = 0
         due = now.replace(hour=hour, minute=minute, second=0, microsecond=0)

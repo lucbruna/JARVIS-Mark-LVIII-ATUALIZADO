@@ -104,7 +104,22 @@ class SpatialField(Widget):
                 Color(rgb[0], rgb[1], rgb[2], 0.13 + depth * 0.18)
                 Line(points=points, width=0.7 + depth * 0.35)
 
-            # Four flowing ribbons weave at different depths and phases.
+            # A transparent light plane rises from the horizon toward the viewer.
+            beam_top = horizon + height * 0.015
+            beam_bottom = floor - height * 0.015
+            beam_half = width * 0.24
+            Color(rgb[0], rgb[1], rgb[2], 0.065 * pulse)
+            Mesh(
+                vertices=[
+                    cx - width * 0.045 + px, beam_top + py, 0.0, 0.0,
+                    cx + width * 0.045 + px, beam_top + py, 0.0, 0.0,
+                    cx + beam_half + px, beam_bottom + py, 0.0, 0.0,
+                    cx - beam_half + px, beam_bottom + py, 0.0, 0.0,
+                ],
+                indices=[0, 1, 2, 3], mode="triangle_fan",
+            )
+
+            # Flowing ribbons weave at different depths and phases.
             for band in range(5):
                 points = []
                 depth = 0.55 + band * 0.09
@@ -115,9 +130,9 @@ class SpatialField(Widget):
                     y = cy + py * depth + (u - 0.5) * height * 0.34
                     y += math.sin(u * 9.0 - self.phase * 0.48 + band * 0.82) * height * 0.075 * depth
                     points.extend((x, y))
-                Color(rgb[0], rgb[1], rgb[2], 0.055 * pulse)
+                Color(rgb[0], rgb[1], rgb[2], 0.11 * pulse)
                 Line(points=points, width=dp(7.0), cap="round", joint="round")
-                Color(rgb[0], rgb[1], rgb[2], 0.32 + 0.28 * pulse)
+                Color(rgb[0], rgb[1], rgb[2], 0.42 + 0.34 * pulse)
                 Line(points=points, width=dp(1.0 + band * 0.12), cap="round", joint="round")
 
             # Drifting points move at different apparent depths for parallax.
@@ -162,8 +177,14 @@ class HoloPanel(BoxLayout):
             (self.right - cut, self.top), (self.x + cut, self.top),
             (self.x, self.top - cut), (self.x, self.y + cut),
         ]
+        shadow = [(x + dp(3), y - dp(3)) for x, y in initial]
         with self.canvas.before:
-            Color(0.025, 0.11, 0.18, 0.76)
+            Color(0.08, 0.38, 0.62, 0.12)
+            self._shadow = Mesh(
+                vertices=[value for x, y in shadow for value in (x, y, 0.0, 0.0)],
+                indices=list(range(8)), mode="triangle_fan",
+            )
+            Color(0.025, 0.11, 0.18, 0.43)
             self._surface = Mesh(
                 vertices=[value for x, y in initial for value in (x, y, 0.0, 0.0)],
                 indices=list(range(8)), mode="triangle_fan",
@@ -175,10 +196,14 @@ class HoloPanel(BoxLayout):
             self._highlight = Line(points=[self.x + cut, self.top - cut, self.right - cut, self.top - cut], width=1.0)
             Color(0.12, 0.54, 0.78, 0.28)
             self._inner_edge = Line(points=[value for point in initial for value in point], close=True, width=0.7)
+            Color(0.32, 0.82, 1.0, 0.42)
+            self._bevel = Line(points=[self.x, self.y, self.x + cut, self.y], width=1.0)
         self.bind(pos=self._sync_shape, size=self._sync_shape)
         self._sync_shape()
 
     def _sync_shape(self, *_):
+        if self.width <= 1 or self.height <= 1:
+            return
         cut = min(dp(18), self.width * 0.08, self.height * 0.18)
         corners = [
             (self.x + cut, self.y), (self.right - cut, self.y),
@@ -186,6 +211,8 @@ class HoloPanel(BoxLayout):
             (self.right - cut, self.top), (self.x + cut, self.top),
             (self.x, self.top - cut), (self.x, self.y + cut),
         ]
+        shadow = [(x + dp(3), y - dp(3)) for x, y in corners]
+        self._shadow.vertices = [value for x, y in shadow for value in (x, y, 0.0, 0.0)]
         self._surface.vertices = [value for x, y in corners for value in (x, y, 0.0, 0.0)]
         self._edge.points = [value for point in corners for value in point]
         inset = min(dp(7), self.width * 0.04, self.height * 0.08)
@@ -201,6 +228,13 @@ class HoloPanel(BoxLayout):
         ]
         self._inner_edge.points = [value for point in inner for value in point]
         self._highlight.points = [self.x + cut + inset, self.top - inset, self.right - cut - inset, self.top - inset]
+        self._bevel.points = [
+            self.x + inset, self.y + cut + inset,
+            self.x + inset, self.y + inset,
+            self.x + cut + inset, self.y + inset,
+            self.right - cut - inset, self.top - inset,
+            self.right - inset, self.top - cut - inset,
+        ]
 
 
 class JarvisMobileApp(App):
@@ -266,7 +300,7 @@ class JarvisMobileApp(App):
             )
         )
 
-        self.spatial_field = SpatialField(size_hint_y=None, height=dp(108))
+        self.spatial_field = SpatialField(size_hint_y=None, height=dp(168))
         self.presence_label = Label(
             text="[b]PRONTO[/b]  //  JARVIS MOBILE", markup=True,
             size_hint_y=None, height=dp(20), font_size="9sp",
@@ -274,7 +308,7 @@ class JarvisMobileApp(App):
         )
         presence = HoloPanel(
             orientation="vertical", padding=(dp(8), dp(6)), spacing=dp(1),
-            size_hint_y=None, height=dp(140),
+            size_hint_y=None, height=dp(200),
         )
         presence.add_widget(self.spatial_field)
         presence.add_widget(self.presence_label)
@@ -342,16 +376,33 @@ class JarvisMobileApp(App):
         return scroll
 
     def _holo_button(self, title, subtitle, callback, height=dp(92)):
+        panel = HoloPanel(
+            orientation="vertical", padding=dp(2),
+            size_hint_y=None, height=height,
+        )
         button = Button(
             text=f"[size=13sp][b]{title}[/b][/size]\n[size=10sp][color=83aebe]{subtitle}[/color][/size]",
-            markup=True, size_hint_y=None, height=height,
+            markup=True, size_hint=(1, 1),
             background_normal="", background_down="",
-            background_color=(0.025, 0.13, 0.2, 0.94),
+            background_color=(0.025, 0.13, 0.2, 0.46),
             color=(0.62, 0.93, 1, 1), font_size="12sp",
             halign="center", valign="middle",
         )
         button.bind(on_release=lambda *_: callback())
-        return button
+        panel.add_widget(button)
+        return panel
+
+    def _holo_input(self, **kwargs):
+        field = TextInput(
+            multiline=False, size_hint_y=None, height=dp(43),
+            background_normal="", background_active="",
+            background_color=(0.025, 0.09, 0.14, 1),
+            foreground_color=(0.88, 0.97, 1, 1),
+            hint_text_color=(0.38, 0.62, 0.74, 1),
+            cursor_color=(0.24, 0.86, 1, 1), padding=(dp(12), dp(12)),
+            **kwargs,
+        )
+        return field
 
     def _show_view(self, name):
         if not hasattr(self, "view_host"):
@@ -613,7 +664,7 @@ class JarvisMobileApp(App):
     def _on_entry_focus(self, _entry, focused):
         # Give the Android keyboard room without letting it cover the composer.
         Animation(
-            height=0 if focused else dp(140), d=0.16, t="out_quad"
+            height=0 if focused else dp(200), d=0.16, t="out_quad"
         ).start(self.presence_panel)
         Animation(
             height=0 if focused else dp(58), d=0.16, t="out_quad"
@@ -631,23 +682,20 @@ class JarvisMobileApp(App):
         Clock.schedule_once(lambda _dt: self._scroll_history(), 0.05)
 
     def _open_online_settings(self):
-        panel = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
+        panel = HoloPanel(orientation="vertical", padding=dp(12), spacing=dp(8))
         panel.add_widget(Label(
             text="CONFIGURAR GEMINI / IA ONLINE",
             size_hint_y=None, height=dp(30), color=(0.45, 0.9, 1, 1),
         ))
-        endpoint = TextInput(
-            text=self.online_endpoint, multiline=False, size_hint_y=None,
-            height=dp(43), hint_text="URL HTTPS compativel com Gemini",
+        endpoint = self._holo_input(
+            text=self.online_endpoint, hint_text="URL HTTPS compativel com Gemini",
         )
-        model = TextInput(
-            text=self.online_model, multiline=False, size_hint_y=None,
-            height=dp(43), hint_text="Nome do modelo",
+        model = self._holo_input(
+            text=self.online_model, hint_text="Nome do modelo",
         )
-        api_key = TextInput(
-            text="", multiline=False, password=True, size_hint_y=None,
-            height=dp(43), hint_text="Chave Gemini (nao sera salva no aparelho)",
-            input_type="text",
+        api_key = self._holo_input(
+            text="", password=True,
+            hint_text="Chave Gemini (nao sera salva no aparelho)", input_type="text",
         )
         panel.add_widget(Label(text="ENDPOINT GEMINI / HTTPS", size_hint_y=None, height=dp(18)))
         panel.add_widget(endpoint)
@@ -656,7 +704,11 @@ class JarvisMobileApp(App):
         panel.add_widget(Label(text="CHAVE GEMINI", size_hint_y=None, height=dp(18)))
         key_row = BoxLayout(size_hint_y=None, height=dp(43), spacing=dp(7))
         key_row.add_widget(api_key)
-        paste_key = Button(text="COLAR", size_hint_x=None, width=dp(76))
+        paste_key = Button(
+            text="COLAR", size_hint_x=None, width=dp(76),
+            background_normal="", background_down="",
+            background_color=(0.035, 0.24, 0.34, 1), color=(0.64, 0.94, 1, 1),
+        )
         key_row.add_widget(paste_key)
         panel.add_widget(key_row)
         panel.add_widget(Label(
@@ -664,8 +716,14 @@ class JarvisMobileApp(App):
             size_hint_y=None, height=dp(34), font_size="10sp",
         ))
         buttons = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
-        cancel = Button(text="CANCELAR")
-        activate = Button(text="CONECTAR", background_color=(0.02, 0.42, 0.68, 1))
+        cancel = Button(
+            text="CANCELAR", background_normal="", background_down="",
+            background_color=(0.04, 0.12, 0.18, 1), color=(0.65, 0.82, 0.9, 1),
+        )
+        activate = Button(
+            text="CONECTAR", background_normal="", background_down="",
+            background_color=(0.02, 0.38, 0.56, 1), color=(0.86, 0.98, 1, 1),
+        )
         buttons.add_widget(cancel)
         buttons.add_widget(activate)
         panel.add_widget(buttons)
@@ -676,6 +734,8 @@ class JarvisMobileApp(App):
         popup = Popup(
             title="JARVIS / GEMINI ONLINE", content=scroll,
             size_hint=(0.94, 0.88), auto_dismiss=False,
+            title_color=(0.58, 0.93, 1, 1), title_size="15sp",
+            separator_color=(0.11, 0.67, 0.88, 0.75), separator_height=dp(1.5),
         )
         cancel.bind(on_release=lambda *_: popup.dismiss())
 
@@ -724,18 +784,16 @@ class JarvisMobileApp(App):
 
 
     def _open_desktop_settings(self):
-        panel = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
+        panel = HoloPanel(orientation="vertical", padding=dp(12), spacing=dp(8))
         panel.add_widget(Label(
             text="CONECTAR AO JARVIS DESKTOP",
             size_hint_y=None, height=dp(30), color=(0.45, 0.9, 1, 1),
         ))
-        address = TextInput(
-            text=self.desktop_url, multiline=False, size_hint_y=None,
-            height=dp(43), hint_text="https://IP-DO-PC:8001",
+        address = self._holo_input(
+            text=self.desktop_url, hint_text="https://IP-DO-PC:8001",
         )
-        pin = TextInput(
-            text="", multiline=False, password=True, size_hint_y=None,
-            height=dp(43), hint_text="Código temporário de 8 caracteres",
+        pin = self._holo_input(
+            text="", password=True, hint_text="Codigo temporario de 8 caracteres",
         )
         panel.add_widget(Label(text="ENDEREÇO HTTPS DO PC", size_hint_y=None, height=dp(18)))
         panel.add_widget(address)
@@ -746,17 +804,32 @@ class JarvisMobileApp(App):
             size_hint_y=None, height=dp(48), font_size="10sp",
         ))
         buttons = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
-        cancel = Button(text="FECHAR")
-        connect = Button(text="PAREAR", background_color=(0.02, 0.42, 0.68, 1))
-        disconnect = Button(text="DESCONECTAR")
+        cancel = Button(
+            text="FECHAR", background_normal="", background_down="",
+            background_color=(0.04, 0.12, 0.18, 1), color=(0.65, 0.82, 0.9, 1),
+        )
+        connect = Button(
+            text="PAREAR", background_normal="", background_down="",
+            background_color=(0.02, 0.38, 0.56, 1), color=(0.86, 0.98, 1, 1),
+        )
+        disconnect = Button(
+            text="DESCONECTAR", background_normal="", background_down="",
+            background_color=(0.28, 0.08, 0.12, 1), color=(1, 0.69, 0.72, 1),
+        )
         buttons.add_widget(cancel)
         if self.desktop_link is not None:
             buttons.add_widget(disconnect)
         buttons.add_widget(connect)
         panel.add_widget(buttons)
+        panel.size_hint_y = None
+        panel.bind(minimum_height=panel.setter("height"))
+        scroll = ScrollView(do_scroll_x=False, bar_width=dp(4))
+        scroll.add_widget(panel)
         popup = Popup(
-            title="JARVIS / LINK LOCAL", content=panel,
-            size_hint=(0.94, 0.66), auto_dismiss=False,
+            title="JARVIS / LINK LOCAL", content=scroll,
+            size_hint=(0.94, 0.82), auto_dismiss=False,
+            title_color=(0.58, 0.93, 1, 1), title_size="15sp",
+            separator_color=(0.11, 0.67, 0.88, 0.75), separator_height=dp(1.5),
         )
         cancel.bind(on_release=lambda *_: popup.dismiss())
 

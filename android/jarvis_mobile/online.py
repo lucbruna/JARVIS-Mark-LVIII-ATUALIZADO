@@ -3,7 +3,10 @@ from __future__ import annotations
 import json
 import ssl
 
-import certifi
+try:
+    import certifi
+except ImportError:  # Desktop test environments may omit the Android-only bundle.
+    certifi = None
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -83,10 +86,15 @@ class OnlineAssistant:
             method="POST",
         )
         try:
+            tls_context = (
+                ssl.create_default_context(cafile=certifi.where())
+                if certifi is not None
+                else ssl.create_default_context()
+            )
             with urlopen(
                 request,
                 timeout=self.timeout,
-                context=ssl.create_default_context(cafile=certifi.where()),
+                context=tls_context,
             ) as response:
                 payload = json.loads(response.read(1_000_000).decode("utf-8"))
         except HTTPError as exc:

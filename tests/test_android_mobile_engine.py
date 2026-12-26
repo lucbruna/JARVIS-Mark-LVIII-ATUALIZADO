@@ -456,3 +456,38 @@ def test_desktop_link_pairs_and_sends_encrypted_command_over_local_http():
     assert calls[1][0] == "http://192.168.1.10:8000/api/command"
     assert calls[1][2] == {"enc": "encrypted-payload"}
     assert calls[1][1]["Authorization"] == "Bearer session-token"
+
+
+def test_natural_reminders_support_relative_and_absolute_times():
+    from datetime import datetime
+    from jarvis_mobile.engine import natural_reminder
+
+    now = datetime(2026, 12, 26, 14, 0, 0)
+    assert natural_reminder("me lembre de beber água em 10 minutos", now) == (
+        "lembrete 2026-12-26 14:10 beber água"
+    )
+    assert natural_reminder("me lembre de tomar remédio em meia hora", now) == (
+        "lembrete 2026-12-26 14:30 tomar remédio"
+    )
+    assert natural_reminder("me lembre de ligar amanhã às 9 da manhã", now) == (
+        "lembrete 2026-12-27 09:00 ligar"
+    )
+    assert natural_reminder("me lembre de jantar às 9 da noite", now) == (
+        "lembrete 2026-12-26 21:00 jantar"
+    )
+    assert natural_reminder("me lembre de acordar às 12 da noite", now) == (
+        "lembrete 2026-12-27 00:00 acordar"
+    )
+    assert natural_reminder("me lembre de almoçar às 12 da manhã", now) == (
+        "lembrete 2026-12-27 00:00 almoçar"
+    )
+
+
+def test_natural_reminder_rejects_invalid_times_and_unrelated_text():
+    from datetime import datetime
+    from jarvis_mobile.engine import natural_reminder
+
+    now = datetime(2026, 12, 26, 14, 0, 0)
+    assert natural_reminder("me lembre de algo às 25:90", now) is None
+    assert natural_reminder("me lembre de algo em 0 minutos", now) is None
+    assert natural_reminder("qual é a previsão do tempo?", now) is None

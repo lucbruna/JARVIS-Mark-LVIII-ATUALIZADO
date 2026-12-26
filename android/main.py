@@ -244,6 +244,12 @@ class JarvisMobileApp(App):
         if not hasattr(self, "view_host"):
             return
         self.current_view = name
+        # These widgets are reused between screens, so detach them from the
+        # previous page before clearing that page's container.
+        if getattr(self, "feed", None) is not None and self.feed.parent is not None:
+            self.feed.parent.remove_widget(self.feed)
+        if getattr(self, "entry", None) is not None and self.entry.parent is not None:
+            self.entry.parent.remove_widget(self.entry)
         self.view_host.clear_widgets()
         builders = {
             "home": self._build_home_view,
@@ -310,7 +316,7 @@ class JarvisMobileApp(App):
             markup=True, size_hint_y=None, height=dp(58), font_size="14sp", halign="left",
         ))
         grid = GridLayout(
-            cols=2, spacing=dp(9), size_hint_y=None, height=dp(209),
+            cols=2, spacing=dp(9), size_hint_y=None, height=dp(318),
             row_default_height=dp(100), row_force_default=True,
         )
         subtitles = {

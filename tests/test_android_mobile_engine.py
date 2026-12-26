@@ -296,13 +296,14 @@ def test_reminder_alarm_plan_handles_empty_list():
     assert build_reminder_alarm_plan([], now=datetime(2030, 1, 1, tzinfo=timezone.utc)) == ([], [])
 
 
-def test_desktop_link_requires_https_and_valid_pairing_pin():
+def test_desktop_link_accepts_local_http_and_validates_pairing_pin():
     from jarvis_mobile.desktop_link import DesktopLink, DesktopLinkError
 
-    with pytest.raises(DesktopLinkError, match="HTTPS"):
-        DesktopLink("http://192.168.1.10:8000")
-    link = DesktopLink("https://192.168.1.10:8001", opener=lambda *_a, **_k: None,
+    with pytest.raises(DesktopLinkError, match="HTTP só é permitido"):
+        DesktopLink("http://example.com:8000")
+    link = DesktopLink("http://192.168.1.10:8000", opener=lambda *_a, **_k: None,
                        crypto=object())
+    assert link.base_url == "http://192.168.1.10:8000"
     with pytest.raises(DesktopLinkError, match="8 caracteres"):
         link.pair("1234")
 
@@ -413,3 +414,45 @@ def test_android_device_actions_reports_missing_app_when_launch_fails():
 
     actions = AndroidDeviceActions(android=FakeAndroid())
     assert actions.handle("abrir WhatsApp") == "Não encontrei whatsapp instalado neste aparelho."
+
+
+def test_desktop_link_pairs_and_sends_encrypted_command_over_local_http():
+    import json
+    from jarvis_mobile.desktop_link import DesktopLink
+
+    calls = []
+
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return None
+        def read(self, _limit):
+            return json.dumps(self.payload).encode("utf-8")
+
+    def opener(request, timeout):
+        body = json.loads(request.data.decode("utf-8"))
+        calls.append((request.full_url, dict(request.header_items()), body))
+        if request.full_url.endswith("/login"):
+            return Response({"ok": True, "token": "session-token"})
+        return Response({"ok": True})
+
+    class Crypto:
+        def encrypt(self, key, message):
+            assert key == "ABCDEFGH"
+            assert message == "abrir navegador"
+            return "encrypted-payload"
+
+    link = DesktopLink(
+        "http://192.168.1.10:8000", opener=opener, crypto=Crypto()
+    )
+    link.pair("abcdefgh")
+    link.send_command("abrir navegador")
+
+    assert calls[0][0] == "http://192.168.1.10:8000/login"
+    assert calls[0][2] == {"pin": "ABCDEFGH"}
+    assert calls[1][0] == "http://192.168.1.10:8000/api/command"
+    assert calls[1][2] == {"enc": "encrypted-payload"}
+    assert calls[1][1]["Authorization"] == "Bearer session-token"

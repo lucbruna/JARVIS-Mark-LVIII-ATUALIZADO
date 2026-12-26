@@ -170,12 +170,13 @@ class HoloPanel(BoxLayout):
             )
         with self.canvas.after:
             Color(0.15, 0.72, 0.96, 0.55)
-            self._edge = Line(points=[], close=True, width=1.1)
+            self._edge = Line(points=[value for point in initial for value in point], close=True, width=1.1)
             Color(0.45, 0.9, 1.0, 0.55)
-            self._highlight = Line(points=[], width=1.0)
+            self._highlight = Line(points=[self.x + cut, self.top - cut, self.right - cut, self.top - cut], width=1.0)
             Color(0.12, 0.54, 0.78, 0.28)
-            self._inner_edge = Line(points=[], close=True, width=0.7)
+            self._inner_edge = Line(points=[value for point in initial for value in point], close=True, width=0.7)
         self.bind(pos=self._sync_shape, size=self._sync_shape)
+        self._sync_shape()
 
     def _sync_shape(self, *_):
         cut = min(dp(18), self.width * 0.08, self.height * 0.18)

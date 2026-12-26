@@ -827,7 +827,7 @@ class JarvisMobileApp(App):
             size_hint_y=None, height=dp(30), color=(0.45, 0.9, 1, 1),
         ))
         address = self._holo_input(
-            text=self.desktop_url, hint_text="https://IP-DO-PC:8001",
+            text=self.desktop_url, hint_text="http://IP-DO-PC:8000",
         )
         pin = self._holo_input(
             text="", password=True, hint_text="Codigo temporario de 8 caracteres",
@@ -837,7 +837,7 @@ class JarvisMobileApp(App):
         panel.add_widget(Label(text="CÓDIGO DE PAREAMENTO", size_hint_y=None, height=dp(18)))
         panel.add_widget(pin)
         panel.add_widget(Label(
-            text="Gere o código em Remote Control no PC. O certificado HTTPS precisa ser confiável no Android.",
+            text="Use o endereço exibido em Remote Control no PC. Celular e computador devem estar na mesma rede Wi-Fi.",
             size_hint_y=None, height=dp(48), font_size="10sp",
         ))
         buttons = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))

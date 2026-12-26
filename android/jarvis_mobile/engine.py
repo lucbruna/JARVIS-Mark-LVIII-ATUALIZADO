@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .device_actions import AndroidDeviceActions
@@ -12,6 +12,65 @@ from .device_actions import AndroidDeviceActions
 @dataclass(frozen=True)
 class EngineResult:
     message: str
+
+
+def natural_reminder(command: str, now: datetime) -> str | None:
+    """Converte lembretes falados comuns para o formato aceito pelo núcleo."""
+    text = " ".join(str(command).split()).rstrip(" .!?")
+    prefix = re.match(
+        r"^(?:me lembre(?:-me)?|lembre-me|me lembra|criar lembrete|crie um lembrete|novo lembrete)\s+(?:de\s+)?",
+        text, re.I,
+    )
+    if not prefix:
+        return None
+    rest = text[prefix.end():]
+    relative = re.search(
+        r"\b(?:em|daqui a|daqui)\s+(?:(\d+)\s*(minutos?|horas?|dias?)|(meia hora))\b",
+        rest, re.I,
+    )
+    if relative:
+        if relative.group(3):
+            delta = timedelta(minutes=30)
+        else:
+            amount = int(relative.group(1))
+            if amount < 1 or amount > 100000:
+                return None
+            unit = relative.group(2).casefold()[0]
+            if unit == "m":
+                delta = timedelta(minutes=amount)
+            elif unit == "h":
+                delta = timedelta(hours=amount)
+            else:
+                delta = timedelta(days=amount)
+        due = now + delta
+        if due.second or due.microsecond:
+            due = due.replace(second=0, microsecond=0) + timedelta(minutes=1)
+        timing = relative
+    else:
+        absolute = re.search(
+            r"\b(?:(hoje|amanhã|amanha)\s+)?(?:às|as|à)\s+(\d{1,2})"
+            r"(?:\s*(?::|h)\s*(\d{2}))?(?:\s*(?:horas?|h))?"
+            r"(?:\s+da\s+(manhã|manha|tarde|noite))?(?:\s+(hoje|amanhã|amanha))?\b",
+            rest, re.I,
+        )
+        if not absolute:
+            return None
+        day = (absolute.group(1) or absolute.group(5) or "").casefold()
+        hour, minute = int(absolute.group(2)), int(absolute.group(3) or 0)
+        period = (absolute.group(4) or "").casefold()
+        if hour > 12 or minute > 59 or hour == 0:
+            return None
+        if period in ("tarde", "noite") and hour < 12:
+            hour += 12
+        elif period in ("manhã", "manha") and hour == 12:
+            hour = 0
+        due = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if day.startswith("amanh") or (not day and due <= now):
+            due += timedelta(days=1)
+        timing = absolute
+    message = (rest[:timing.start()] + " " + rest[timing.end():]).strip(" ,.")
+    message = re.sub(r"^(?:de|para|pra|que)\s+", "", " ".join(message.split()), flags=re.I)
+    return f"lembrete {due:%Y-%m-%d %H:%M} {message or 'Lembrete'}"
 
 
 class MobileEngine:
@@ -66,6 +125,9 @@ class MobileEngine:
 
     def handle(self, command: str) -> EngineResult:
         text = " ".join(command.strip().split())
+        rewritten = natural_reminder(text, datetime.now().astimezone())
+        if rewritten:
+            text = rewritten
         normalized = text.casefold()
 
         if not text:

@@ -221,6 +221,7 @@ class JarvisMobileApp(App):
         self.desktop_busy = False
         self.visual_state = "idle"
         self._speech_return_event = None
+        self._alert_return_event = None
         self.reminder_scheduler = None
         self.voice = AndroidVoice(
             on_text=lambda value: Clock.schedule_once(lambda _dt: self._on_voice(value), 0),
@@ -578,16 +579,23 @@ class JarvisMobileApp(App):
         if state != "speaking" and self._speech_return_event is not None:
             self._speech_return_event.cancel()
             self._speech_return_event = None
+        if state != "alert" and self._alert_return_event is not None:
+            self._alert_return_event.cancel()
+            self._alert_return_event = None
         self.visual_state = state
         self.spatial_field.set_state(state)
         label, rgb, _speed = SpatialField.STATES[state]
         self.presence_label.text = f"[b]{label}[/b]  //  JARVIS MOBILE"
         self.presence_label.color = rgb
         if state == "alert":
-            Clock.schedule_once(
-                lambda _dt: self._set_visual_state("idle") if self.visual_state == "alert" else None,
-                3.0,
-            )
+            if self._alert_return_event is not None:
+                self._alert_return_event.cancel()
+            self._alert_return_event = Clock.schedule_once(self._clear_alert_state, 3.0)
+
+    def _clear_alert_state(self, _dt):
+        self._alert_return_event = None
+        if self.visual_state == "alert":
+            self._set_visual_state("idle")
 
     def _speak_response(self, response):
         self._set_visual_state("speaking")

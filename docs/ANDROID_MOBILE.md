@@ -9,7 +9,8 @@ Este aplicativo é uma implementação separada do desktop PyQt6. O Android mant
 - Reconhecimento de fala do Android em português (serviço de reconhecimento do dispositivo).
 - Síntese de voz Android em português quando disponível.
 - Nenhum comando de terminal arbitrário é executado pelo app.
-- Integração opcional com serviços de IA compatíveis com OpenAI Chat Completions, usando HTTPS e chave digitada pelo usuário.
+- IA online configurada por padrão para o endpoint Gemini compatível com Chat Completions, via HTTPS; a chave Gemini é digitada no celular e fica somente na memória da sessão.
+- O modelo Gemini padrão é `gemini-helium`; endpoint e modelo continuam editáveis no painel IA ONLINE.
 - A IA online roda em uma thread separada para não congelar a interface; tarefas, notas e lembretes reconhecidos continuam sendo tratados localmente primeiro.
 - Agendamento nativo em `AlarmManager`, notificação local e restauração após reinicialização por `BOOT_COMPLETED` (implementação adicionada; ainda depende de build e teste físico). O agendamento usa `setAndAllowWhileIdle`, portanto o Android pode atrasar a entrega em economia de bateria.
 

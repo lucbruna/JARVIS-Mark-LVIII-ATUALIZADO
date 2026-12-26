@@ -8,6 +8,7 @@ from kivy.graphics import Color, Ellipse, Line, Rectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
+from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
@@ -88,7 +89,7 @@ class JarvisMobileApp(App):
         self.engine = MobileEngine(self.user_data_dir)
         self.online_assistant = None
         self.online_endpoint = OnlineAssistant.DEFAULT_ENDPOINT
-        self.online_model = "gpt-4o-mini"
+        self.online_model = OnlineAssistant.DEFAULT_MODEL
         self.online_history = []
         self.online_busy = False
         self.online_generation = 0
@@ -101,26 +102,36 @@ class JarvisMobileApp(App):
             on_status=lambda value: Clock.schedule_once(lambda _dt: self._status(value), 0),
         )
 
-        root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(9))
+        root = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(7))
         with root.canvas.before:
             Color(0.012, 0.022, 0.052, 1)
             self._bg = Rectangle(pos=root.pos, size=root.size)
         root.bind(pos=self._sync_bg, size=self._sync_bg)
 
-        header = BoxLayout(size_hint_y=None, height=dp(54), orientation="vertical", spacing=0)
-        header.add_widget(Label(
-            text="[b]J A R V I S[/b]", markup=True, font_size="25sp",
-            color=(0.78, 0.94, 1, 1), halign="center",
+        header = BoxLayout(size_hint_y=None, height=dp(52), spacing=dp(10))
+        brand = BoxLayout(orientation="vertical", spacing=0)
+        brand.add_widget(Label(
+            text="[b]J.A.R.V.I.S.[/b]", markup=True, font_size="24sp",
+            color=(0.78, 0.94, 1, 1), halign="left",
         ))
-        header.add_widget(Label(
-            text="[color=36cfff]M O B I L E   / /   A U T O N O M O[/color]",
-            markup=True, font_size="9sp", halign="center",
+        brand.add_widget(Label(
+            text="[color=36cfff]MOBILE COMMAND SYSTEM[/color]",
+            markup=True, font_size="9sp", halign="left",
         ))
+        header.add_widget(brand)
+        self.pc_button = Button(
+            text="PC  /  OFFLINE", size_hint_x=None, width=dp(112),
+            background_normal="", background_down="",
+            background_color=(0.035, 0.13, 0.2, 1),
+            color=(0.35, 0.82, 0.95, 1), font_size="10sp",
+        )
+        self.pc_button.bind(on_release=lambda *_: self._open_desktop_settings())
+        header.add_widget(self.pc_button)
         root.add_widget(header)
 
         self.status = Label(
-            text="● NÚCLEO LOCAL PRONTO", color=(0.2, 0.9, 1, 1),
-            size_hint_y=None, height=dp(25), font_size="11sp",
+            text="\u25cf SISTEMA PRONTO  /  N\u00daCLEO LOCAL", color=(0.2, 0.9, 1, 1),
+            size_hint_y=None, height=dp(22), font_size="10sp", halign="left",
         )
         root.add_widget(self.status)
         self.reminder_scheduler = AndroidReminderScheduler(
@@ -129,11 +140,39 @@ class JarvisMobileApp(App):
             )
         )
 
-        self.reactor_core = ReactorCore(size_hint_y=None, height=dp(178))
+        self.reactor_core = ReactorCore(size_hint_y=None, height=dp(150))
         root.add_widget(self.reactor_core)
 
+        root.add_widget(Label(
+            text="[b]PAINEL DE COMANDO[/b]   [color=32718d]// A\u00c7\u00d5ES R\u00c1PIDAS[/color]",
+            markup=True, size_hint_y=None, height=dp(22), font_size="11sp",
+            color=(0.5, 0.84, 0.95, 1), halign="left",
+        ))
+        command_grid = GridLayout(
+            cols=3, spacing=dp(7), size_hint_y=None, height=dp(102),
+            row_default_height=dp(47), row_force_default=True,
+        )
+        quick_commands = (
+            ("HORA", "que horas s\u00e3o"),
+            ("DATA", "que dia \u00e9 hoje"),
+            ("TAREFAS", "listar tarefas"),
+            ("LEMBRETES", "listar lembretes"),
+            ("BATERIA", "n\u00edvel da bateria"),
+            ("NOVA NOTA", "__new_note__"),
+        )
+        for title, command in quick_commands:
+            action = Button(
+                text=title, background_normal="", background_down="",
+                background_color=(0.025, 0.105, 0.17, 1),
+                color=(0.43, 0.88, 1, 1), font_size="11sp", bold=True,
+                halign="center", valign="middle",
+            )
+            action.bind(on_release=lambda _button, value=command: self._quick_command(value))
+            command_grid.add_widget(action)
+        root.add_widget(command_grid)
+
         self.feed = Label(
-            text="[b][color=42d9ff]JARVIS[/color][/b]\nSistema móvel iniciado. Posso executar tarefas locais sem conexão com o PC.",
+            text="[b][color=42d9ff]JARVIS[/color][/b]" + chr(10) + "Painel m\u00f3vel ativo. Escolha um comando r\u00e1pido ou fale comigo.",
             markup=True, halign="left", valign="top", size_hint_y=None,
             color=(0.82, 0.91, 1, 1), font_size="14sp",
         )
@@ -146,56 +185,71 @@ class JarvisMobileApp(App):
             scroll_type=["bars", "content"],
         )
         history.add_widget(self.feed)
-        root.add_widget(history)
+        activity = BoxLayout(
+            orientation="vertical", padding=(dp(9), dp(5)), spacing=dp(3),
+            size_hint_y=1,
+        )
+        activity.add_widget(Label(
+            text="[color=32718d]REGISTRO DE ATIVIDADE[/color]", markup=True,
+            size_hint_y=None, height=dp(18), font_size="9sp", halign="left",
+        ))
+        activity.add_widget(history)
+        root.add_widget(activity)
 
+        composer = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(7))
         self.entry = TextInput(
-            hint_text="Fale ou digite um comando…", multiline=False,
-            size_hint_y=None, height=dp(49), font_size="15sp",
+            hint_text="Digite um comando para o JARVIS...", multiline=False,
+            size_hint_y=1, font_size="14sp",
             background_normal="", background_active="",
             background_color=(0.035, 0.075, 0.13, 1),
             foreground_color=(0.9, 0.97, 1, 1),
             hint_text_color=(0.38, 0.58, 0.7, 1),
-            cursor_color=(0.2, 0.85, 1, 1), padding=(dp(12), dp(13)),
+            cursor_color=(0.2, 0.85, 1, 1), padding=(dp(11), dp(12)),
         )
         self.entry.bind(on_text_validate=lambda *_: self._send())
-        root.add_widget(self.entry)
-
-        actions = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(9))
+        composer.add_widget(self.entry)
         send = Button(
-            text="EXECUTAR", background_normal="", background_down="",
+            text="ENVIAR", size_hint_x=None, width=dp(76),
+            background_normal="", background_down="",
             background_color=(0.02, 0.42, 0.68, 1), color=(0.92, 0.98, 1, 1),
-            font_size="13sp",
+            font_size="11sp", bold=True,
         )
         send.bind(on_release=lambda *_: self._send())
+        composer.add_widget(send)
+        root.add_widget(composer)
+
+        actions = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(7))
         mic = Button(
-            text="◉  VOZ", background_normal="", background_down="",
-            background_color=(0.055, 0.16, 0.27, 1), color=(0.35, 0.88, 1, 1),
-            font_size="13sp",
+            text="\u25c9  FALAR COM JARVIS", background_normal="", background_down="",
+            background_color=(0.02, 0.32, 0.48, 1), color=(0.7, 0.96, 1, 1),
+            font_size="12sp", bold=True,
         )
         mic.bind(on_release=lambda *_: self.voice.listen())
         online = Button(
-            text="IA ONLINE", background_normal="", background_down="",
-            background_color=(0.08, 0.24, 0.31, 1), color=(0.45, 0.94, 1, 1),
-            font_size="12sp",
+            text="IA ONLINE", size_hint_x=None, width=dp(92),
+            background_normal="", background_down="",
+            background_color=(0.055, 0.16, 0.22, 1), color=(0.45, 0.94, 1, 1),
+            font_size="10sp",
         )
         online.bind(on_release=lambda *_: self._open_online_settings())
-        pc = Button(
-            text="PC", background_normal="", background_down="",
-            background_color=(0.08, 0.24, 0.31, 1), color=(0.45, 0.94, 1, 1),
-            font_size="12sp",
-        )
-        pc.bind(on_release=lambda *_: self._open_desktop_settings())
-        actions.add_widget(send)
         actions.add_widget(mic)
         actions.add_widget(online)
-        actions.add_widget(pc)
         root.add_widget(actions)
 
         root.add_widget(Label(
-            text="[color=32718d]MODO INDEPENDENTE  •  PC OPCIONAL[/color]",
+            text="[color=32718d]MODO LOCAL  \u2022  PC OPCIONAL  \u2022  CONTROLES HUD[/color]",
             markup=True, size_hint_y=None, height=dp(18), font_size="9sp",
         ))
         return root
+
+    def _quick_command(self, command):
+        if command == "__new_note__":
+            self.entry.text = "lembre que "
+            self.entry.focus = True
+            self._status("NOVA NOTA  /  DIGITE O CONTE\u00daDO")
+            return
+        self.entry.text = command
+        self._send()
 
     def on_start(self):
         # Ask for notification consent only after the Android activity has started.
@@ -220,7 +274,16 @@ class JarvisMobileApp(App):
         self._bg.size = widget.size
 
     def _status(self, value):
-        self.status.text = "● " + value
+        message = str(value or "SISTEMA PRONTO")
+        self.status.text = "\u25cf " + message
+        normalized = message.upper()
+        if hasattr(self, "pc_button"):
+            if "PC CONECTADO" in normalized or "CANAL HTTPS ATIVO" in normalized:
+                self.pc_button.text = "PC  /  ONLINE"
+                self.pc_button.color = (0.35, 1.0, 0.72, 1)
+            elif "PC DESCONECTADO" in normalized or "PC INDISPON\u00cdVEL" in normalized:
+                self.pc_button.text = "PC  /  OFFLINE"
+                self.pc_button.color = (0.35, 0.82, 0.95, 1)
 
     def _on_voice(self, value):
         self.entry.text = value
@@ -236,12 +299,12 @@ class JarvisMobileApp(App):
     def _open_online_settings(self):
         panel = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
         panel.add_widget(Label(
-            text="CONFIGURAR INTELIGÊNCIA ONLINE",
+            text="CONFIGURAR GEMINI / IA ONLINE",
             size_hint_y=None, height=dp(30), color=(0.45, 0.9, 1, 1),
         ))
         endpoint = TextInput(
             text=self.online_endpoint, multiline=False, size_hint_y=None,
-            height=dp(43), hint_text="Endpoint HTTPS compatível com Chat Completions",
+            height=dp(43), hint_text="URL HTTPS compativel com Gemini",
         )
         model = TextInput(
             text=self.online_model, multiline=False, size_hint_y=None,
@@ -249,13 +312,13 @@ class JarvisMobileApp(App):
         )
         api_key = TextInput(
             text="", multiline=False, password=True, size_hint_y=None,
-            height=dp(43), hint_text="Chave API (não será salva no aparelho)",
+            height=dp(43), hint_text="Chave Gemini (nao sera salva no aparelho)",
         )
-        panel.add_widget(Label(text="ENDPOINT HTTPS", size_hint_y=None, height=dp(18)))
+        panel.add_widget(Label(text="ENDPOINT GEMINI / HTTPS", size_hint_y=None, height=dp(18)))
         panel.add_widget(endpoint)
         panel.add_widget(Label(text="MODELO", size_hint_y=None, height=dp(18)))
         panel.add_widget(model)
-        panel.add_widget(Label(text="CHAVE DE API", size_hint_y=None, height=dp(18)))
+        panel.add_widget(Label(text="CHAVE GEMINI", size_hint_y=None, height=dp(18)))
         panel.add_widget(api_key)
         panel.add_widget(Label(
             text="A chave fica apenas na memória desta sessão. Use somente um provedor confiável.",
@@ -268,7 +331,7 @@ class JarvisMobileApp(App):
         buttons.add_widget(activate)
         panel.add_widget(buttons)
         popup = Popup(
-            title="JARVIS / CONEXÃO IA", content=panel,
+            title="JARVIS / GEMINI ONLINE", content=panel,
             size_hint=(0.94, 0.78), auto_dismiss=False,
         )
         cancel.bind(on_release=lambda *_: popup.dismiss())

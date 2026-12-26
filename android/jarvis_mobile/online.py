@@ -11,9 +11,10 @@ class OnlineAssistantError(RuntimeError):
 
 
 class OnlineAssistant:
-    """OpenAI-compatible HTTPS chat client; credentials are memory-only."""
+    """OpenAI-compatible HTTPS client, defaulting to Gemini; key is memory-only."""
 
-    DEFAULT_ENDPOINT = "https://api.openai.com/v1/chat/completions"
+    DEFAULT_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    DEFAULT_MODEL = "gemini-helium"
     MAX_MESSAGE_CHARS = 6000
 
     def __init__(self, endpoint: str, model: str, api_key: str, timeout: float = 25.0):

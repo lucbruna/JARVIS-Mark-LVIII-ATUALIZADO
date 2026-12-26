@@ -9,6 +9,10 @@ esta primeira entrada pode ser consultado no histórico de commits do Git.
 
 - App Android standalone Kivy com tarefas, notas, lembretes, voz e ações Android
   permitidas, integrado sem substituir o companion WebView existente.
+- Painel Android redesenhado com status do link ao PC e comandos rápidos de hora,
+  data, tarefas, lembretes, bateria e nova nota.
+- IA online do APK usa Gemini por padrão; a chave é informada no celular e não é
+  incluída no APK.
 - Workflow separado para testar o núcleo móvel e gerar APK debug com Buildozer.
 - Guia `docs/ANDROID_MOBILE.md` com build, recursos e limites do app standalone.
 

@@ -131,6 +131,13 @@ def test_online_assistant_requires_https_model_and_key():
         OnlineAssistant("https://example.com/chat", "model", "")
 
 
+def test_online_assistant_defaults_to_gemini_openai_compatible_api():
+    assert OnlineAssistant.DEFAULT_ENDPOINT == (
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    )
+    assert OnlineAssistant.DEFAULT_MODEL == "gemini-helium"
+
+
 def test_online_assistant_sends_compatible_request_and_returns_answer(monkeypatch):
     captured = {}
 

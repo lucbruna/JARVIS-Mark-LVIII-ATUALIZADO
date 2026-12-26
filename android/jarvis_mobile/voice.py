@@ -200,6 +200,7 @@ class AndroidVoice:
                 self._tts = None
                 self._tts_listener = None
                 self._tts_ready = False
+            self._tts_initializing = False
 
             owner = self
 

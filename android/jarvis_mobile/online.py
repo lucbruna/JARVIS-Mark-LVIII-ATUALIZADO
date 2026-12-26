@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import ssl
+
+import certifi
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -80,7 +83,11 @@ class OnlineAssistant:
             method="POST",
         )
         try:
-            with urlopen(request, timeout=self.timeout) as response:
+            with urlopen(
+                request,
+                timeout=self.timeout,
+                context=ssl.create_default_context(cafile=certifi.where()),
+            ) as response:
                 payload = json.loads(response.read(1_000_000).decode("utf-8"))
         except HTTPError as exc:
             # Do not expose response bodies: providers may echo sensitive request data.

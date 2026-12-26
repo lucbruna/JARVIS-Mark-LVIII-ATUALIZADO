@@ -663,9 +663,15 @@ class JarvisMobileApp(App):
 
     def _on_entry_focus(self, _entry, focused):
         # Give the Android keyboard room without letting it cover the composer.
+        visible = 0 if focused else 1
         Animation(
-            height=0 if focused else dp(200), d=0.16, t="out_quad"
+            height=0 if focused else dp(200), opacity=visible,
+            d=0.16, t="out_quad",
         ).start(self.presence_panel)
+        # The field and label have their own canvases, so fade them explicitly
+        # while the parent panel makes room for the Android keyboard.
+        Animation(opacity=visible, d=0.16, t="out_quad").start(self.spatial_field)
+        Animation(opacity=visible, d=0.16, t="out_quad").start(self.presence_label)
         Animation(
             height=0 if focused else dp(58), d=0.16, t="out_quad"
         ).start(self.nav)
